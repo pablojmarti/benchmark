@@ -1,0 +1,27 @@
+# Locked model settings. Single source of truth for every harness. No secrets here.
+#
+# The server is authoritative: the alias below must exist on the endpoint and force
+# these sampling values, whatever the client sends. Harnesses only request the alias.
+# If you change a value here, change the server alias to match (and log it in NOTES.md).
+
+[endpoint]
+base_url = "https://llm.example.invalid"     # no /v1; each harness adds its own path
+keychain_service = "local-llm-benchmark"     # read by the runner only, never by agents
+
+[model]
+id = "Qwen3.6-35B-A3B-4bit:bench"            # server alias that forces the settings below
+base_model = "Qwen3.6-35B-A3B-4bit"
+context_window = 128000
+max_output_tokens = 32768
+
+[sampling]                                   # Qwen3 recommended values for thinking mode
+temperature = 0.6
+top_p = 0.95
+top_k = 20
+min_p = 0.0
+presence_penalty = 0.0
+# Server: oMLX profile, created by config/create-bench-profile.sh (thinking on, no thinking budget).
+
+[thinking]
+enabled = true
+effort = "high"                              # sent by both: Pi --thinking, Claude Code --effort (decided 2026-12-10)

@@ -1,0 +1,39 @@
+# How each harness is launched. No secrets: the key is injected into the child env at run time.
+# {prompt}, {model}, {agent_dir} are filled in by the runner.
+
+[pi]
+binary = "/Users/pablo/.nvm/versions/node/v24.22.2/bin/pi"
+provider = "bench"
+api = "openai-completions"
+args = [
+  "--agent-dir", "{agent_dir}",
+  "--provider", "bench", "--model", "{model}",
+  "--thinking", "{effort}",
+  "--no-extensions", "--no-skills", "--no-prompt-templates", "--no-session",
+  "--no-mcp", "--no-themes", "--offline",
+  "--mode", "json", "-p", "{prompt}",
+]
+key_env = "LOCAL_LLM_API_KEY"                # models.json references "$LOCAL_LLM_API_KEY", so the key never hits disk
+[pi.env]
+PI_OFFLINE = "1"
+PI_TELEMETRY = "0"
+PI_SKIP_VERSION_CHECK = "1"
+
+[claude]
+binary = "/opt/homebrew/bin/claude"
+args = [
+  "-p", "{prompt}",
+  "--model", "{model}",
+  "--effort", "{effort}",
+  "--output-format", "stream-json", "--verbose",
+  "--dangerously-skip-permissions",
+  "--strict-mcp-config",
+]
+key_env = "ANTHROPIC_AUTH_TOKEN"
+[claude.env]                                 # CLAUDE_CONFIG_DIR is a fresh temp dir per run, set by the runner
+DISABLE_TELEMETRY = "1"
+DISABLE_ERROR_REPORTING = "1"
+DISABLE_FEEDBACK_COMMAND = "1"
+CLAUDE_CODE_DISABLE_FEEDBACK_SURVEY = "1"
+CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC = "1"
+CLAUDE_CODE_DISABLE_OFFICIAL_MARKETPLACE_AUTOINSTALL = "1"

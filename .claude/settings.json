@@ -1,0 +1,14 @@
+{
+  "permissions": {
+    "deny": [
+      "Bash(*find-generic-password*)",
+      "Bash(*dump-keychain*)",
+      "Bash(* .env*)",
+      "Bash(*/.env*)",
+      "Read(**/.env)",
+      "Read(**/.env.*)",
+      "Edit(**/.env)",
+      "Edit(**/.env.*)"
+    ]
+  }
+}
