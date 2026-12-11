@@ -84,3 +84,12 @@
 - Still unknown: whether oMLX maps Anthropic `output_config.effort` and OpenAI `reasoning_effort` to the same thing (that code is in `omlx/api/anthropic_utils.py` and `utils.py`, which weren't read). If results look skewed, check this first.
 - The proxy printed ConnectionResetError tracebacks when clients closed idle sockets. These are harmless and now suppressed.
 - Confirmed by `runs/smoke/20261210-185514`: Pi sends `reasoning_effort: high` and `max_completion_tokens: 32768`; Claude Code sends `output_config.effort: high` and `max_tokens: 32768`. Both pass. The fairness check is closed.
+
+## 2026-12-10: Phase 2 task suite decisions
+
+- 15 tasks, one per category × difficulty (5 × 3), not about 12. Phase 4 becomes 90 runs. `PLAN.md` updated (user decision).
+- Starting repos are stdlib-only. Any tests the harness can see use `unittest`, because pytest is not installed in the `python3` the harnesses get (pyenv 3.15.3). Why: a harness hunting for pytest could `pip install` it into the global Python, which adds noise and changes the machine. Hidden tests stay pytest, run by the runner through `uv`.
+- Hard time limit per run: easy 600 s, medium 1200 s, hard 1800 s, stored as `time_limit_s` in each `task.toml`. Worst case for Phase 4, if everything times out, is about 30 h; expected time is far less.
+- Hidden tests import the code under test inside a fixture, not at module level, so a missing module fails each test on its own and `tests_total` stays the same on every run.
+- "Write tests" tasks are graded with mutants: the harness's tests must pass on the reference code and fail on each planted mutant.
+- Git repo created 2026-12-10 (`main` = Phase 1). Phase 2 work is on branch `phase-2-task-suite`.
