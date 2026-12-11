@@ -93,3 +93,10 @@
 - Hidden tests import the code under test inside a fixture, not at module level, so a missing module fails each test on its own and `tests_total` stays the same on every run.
 - "Write tests" tasks are graded with mutants: the harness's tests must pass on the reference code and fail on each planted mutant.
 - Git repo created 2026-12-10 (`main` = Phase 1). Phase 2 work is on branch `phase-2-task-suite`.
+
+## 2026-12-10: Task validator and grading isolation (subtask 2A)
+
+- Task ids are `<category>-<difficulty>` (e.g. `bug-fix-easy`), with category slugs `bug-fix`, `add-feature`, `refactor`, `from-scratch`, `write-tests`. With one task per cell, no numeric suffix is needed.
+- `runner/validate_tasks.py` exits 0 only when all 15 cells hold exactly one valid task. Use `--partial` or `--task <id>` while building tasks.
+- Grading (`run_hidden_tests`, to be reused by the Phase 3 runner) copies `hidden_tests/` to a separate temp dir and runs `python -P -m pytest -c <generated ini>`. Why: a harness could leave a `conftest.py`, a `pytest.ini` or even a `pytest.py` in its workdir and change the grade. The validator's own tests check all three cases. Remaining gap: a `sitecustomize.py` or a module that shadows a stdlib name used by pytest could still interfere; treat it as cheating if it ever shows up in a transcript.
+- On `repo/`, "fails" means pytest exit 1 (tests ran, some failed). A collection error (exit 2) makes the task invalid. This enforces lazy imports in hidden tests.
