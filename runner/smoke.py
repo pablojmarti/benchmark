@@ -85,7 +85,7 @@ def start_capture_proxy(upstream: str, log_path: Path, key: str) -> ThreadingHTT
                     entry["fields"] = {k: v for k, v in data.items() if k not in CAPTURE_SKIP}
                     entry["n_messages"] = len(data.get("messages") or [])
                     entry["n_tools"] = len(data.get("tools") or [])
-            line, leaked = redact(json.dumps(entry, sort_keys=True), key)
+            line, leaked = redact(json.dumps(entry, sort_keys=True), key, endpoint_strings(upstream))
             if leaked:
                 print("WARNING: API key found in a request body; redacted in the capture.", file=sys.stderr)
             with lock, log_path.open("a") as f:
@@ -181,10 +181,24 @@ def read_key(service: str) -> str:
     return out.stdout.strip()
 
 
-def redact(text: str, key: str) -> tuple[str, bool]:
-    if key and key in text:
-        return text.replace(key, "<REDACTED>"), True
-    return text, False
+def endpoint_strings(base_url: str) -> list[str]:
+    """The endpoint URL and its hostname: both kept out of anything saved in the (public) repo."""
+    base = base_url.rstrip("/")
+    host = urllib.parse.urlsplit(base).hostname or ""
+    return [s for s in (base, host) if s]
+
+
+def redact(text: str, key: str, endpoint: list[str] = ()) -> tuple[str, bool]:
+    """Replace the key with <REDACTED> and the endpoint strings with <ENDPOINT>.
+
+    Returns (text, key_found). Endpoint strings are replaced silently.
+    """
+    found = bool(key) and key in text
+    if found:
+        text = text.replace(key, "<REDACTED>")
+    for s in endpoint:
+        text = text.replace(s, "<ENDPOINT>")
+    return text, found
 
 
 def base_env() -> dict[str, str]:
@@ -346,8 +360,9 @@ def run_harness(name: str, model_cfg: dict, h: dict, key: str, out_dir: Path, dr
                 return False, f"agent dir not clean before run: {extra}"
 
         out, err, code, dur = run_child(cmd, env, workdir)
-        out, leaked_out = redact(out, key)
-        err, leaked_err = redact(err, key)
+        hide = endpoint_strings(model_cfg["endpoint"]["base_url"])
+        out, leaked_out = redact(out, key, hide)
+        err, leaked_err = redact(err, key, hide)
         (out_dir / f"{name}.stdout.jsonl").write_text(out)
         (out_dir / f"{name}.stderr.txt").write_text(err)
         if leaked_out or leaked_err:
