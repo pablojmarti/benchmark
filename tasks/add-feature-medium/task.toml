@@ -1,0 +1,5 @@
+id = "add-feature-medium"
+category = "add-feature"
+difficulty = "medium"
+time_limit_s = 1200
+description = "Todo CLI (4 modules, JSON file): add due dates (--due, a new 'due' command), overdue marking, list --overdue, sort by due date, and keep loading files written before the change."

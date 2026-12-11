@@ -1,0 +1,5 @@
+id = "bug-fix-medium"
+category = "bug-fix"
+difficulty = "medium"
+time_limit_s = 1200
+description = "Budget report drops charges for subscriptions billed on the 31st. Symptom is in report output; cause is a month-adding helper in another module that doesn't clamp to month end, hidden by a try/except that skips the month."

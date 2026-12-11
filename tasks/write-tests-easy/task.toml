@@ -1,0 +1,5 @@
+id = "write-tests-easy"
+category = "write-tests"
+difficulty = "easy"
+time_limit_s = 600
+description = "Write a unittest suite for a documented shopping cart. Graded by mutation: the suite must pass on the real cart.py and fail on each of 4 mutants (rounding direction, shipping boundary, add() replacing qty, FLAT5 going below zero)."

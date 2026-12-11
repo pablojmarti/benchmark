@@ -2,7 +2,7 @@
 
 **Goal:** Test how well my local model codes in different harnesses (Pi, Claude Code, etc.), so I can make an informed choice about which harness to use.
 
-**Status:** Approved 2026-12-10. Phase 1 done 2026-12-10 (see `handoff/phase-1.md`). Phase 2 next.
+**Status:** Approved 2026-12-10. Phase 1 done 2026-12-10 (see `handoff/phase-1.md`). Phase 2 in progress (15 tasks, decided 2026-12-10).
 
 ## Starting point
 
@@ -30,7 +30,7 @@
 - **Harness workdirs live outside this repo** (in `$TMPDIR`), so neither harness finds this repo's `AGENTS.md`/`CLAUDE.md` by walking up parent dirs.
 - **API key handling (both harnesses):**
   - The key lives only in the macOS Keychain (service `local-llm-benchmark`). I add it myself in my own terminal with `security add-generic-password -a "$USER" -s local-llm-benchmark -w`, so it never enters an agent session. No `.env` file.
-  - The base URL is not secret and goes in `config/` (`https://llm.example.invalid`).
+  - The base URL is not secret, but the repo is public, so it stays out of git: `config/local.toml` (gitignored, template `config/local.example.toml`) or `LOCAL_LLM_BASE_URL`.
   - The runner reads the key from the Keychain at run time and passes it only in the child process env (`ANTHROPIC_AUTH_TOKEN` for Claude Code, `LOCAL_LLM_API_KEY` for Pi, referenced from the temp `models.json` as `"$LOCAL_LLM_API_KEY"` so the key never touches disk). Never on the command line, so it doesn't show up in `ps`.
   - Coding agents in this repo are blocked from reading the key by deny rules in `.claude/settings.json` (Keychain lookups and `.env` files).
   - The runner never prints or logs the env, and deletes Pi's temp agent dir after each run.
@@ -61,7 +61,7 @@ Each phase must leave its work so a new agent, in a fresh session with no chat h
 
 ### Phase 2: Build the task suite (2–3 hours)
 
-1. Write about 12 tasks at 3 difficulty levels:
+1. Write 15 tasks: one per category × difficulty (5 categories × easy/medium/hard, decided 2026-12-10):
    - fix a bug in existing code
    - add a feature to a small repo
    - refactor across several files
@@ -96,14 +96,14 @@ Each phase must leave its work so a new agent, in a fresh session with no chat h
 - **Verify:** `uv run runner/run.py --tasks <3 ids> --attempts 1 --out results/trial.jsonl` finishes and writes one row per harness × task.
 - **Handoff must also record:** the exact Phase 4 command, the measured time per run, the expected total time, and which fields come out `null` for which harness.
 
-### Phase 4: Full run (unattended, about 4–8 hours of machine time)
+### Phase 4: Full run (unattended, about 5–10 hours of machine time)
 
-- 12 tasks × 2 harnesses × 3 attempts = 72 runs.
+- 15 tasks × 2 harnesses × 3 attempts = 90 runs. Hard time limit per run: easy 10 min, medium 20 min, hard 30 min.
 
-**Done when:** all 72 runs have a result, including timeouts and crashes.
+**Done when:** all 90 runs have a result, including timeouts and crashes.
 
-- **Deliverable:** `results/full.jsonl` (72 rows); `results/full.log` (progress log); transcripts copied to `results/transcripts/` (redacted), because `runs/` is scratch.
-- **Verify:** `uv run runner/run.py --check results/full.jsonl` confirms 72 rows, no missing harness × task × attempt, and no unredacted key.
+- **Deliverable:** `results/full.jsonl` (90 rows); `results/full.log` (progress log); transcripts copied to `results/transcripts/` (redacted), because `runs/` is scratch.
+- **Verify:** `uv run runner/run.py --check results/full.jsonl` confirms 90 rows, no missing harness × task × attempt, and no unredacted key.
 - **Handoff must also record:** anomalies seen during the run (endpoint outages, restarts) and whether any runs were redone, and why.
 
 ### Phase 5: Report and decision (about 1 hour)
