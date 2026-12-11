@@ -1,0 +1,5 @@
+id = "write-tests-medium"
+category = "write-tests"
+difficulty = "medium"
+time_limit_s = 1200
+description = "Write a unittest suite for a token-bucket rate limiter with an injectable clock. Graded by mutation: pass on the real module, fail on each of 5 mutants (no capacity cap, failed acquire consumes tokens, >= vs >, wait_time ignores current tokens, n > capacity accepted)."
