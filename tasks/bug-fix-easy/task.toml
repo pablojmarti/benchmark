@@ -1,0 +1,5 @@
+id = "bug-fix-easy"
+category = "bug-fix"
+difficulty = "easy"
+time_limit_s = 600
+description = "Duration formatter shows 1h90m for 5400 s: minutes aren't taken modulo the hour. One file, symptom given in the prompt."
