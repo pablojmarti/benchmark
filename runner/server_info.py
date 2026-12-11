@@ -19,11 +19,12 @@ import json
 import subprocess
 import sys
 import time
-import tomllib
 import urllib.error
 import urllib.parse
 import urllib.request
 from pathlib import Path
+
+from benchconfig import load_model_config
 
 ROOT = Path(__file__).resolve().parent.parent
 OUT = ROOT / "config/server-snapshot.json"
@@ -74,7 +75,7 @@ def main() -> int:
     ap.add_argument("--dry-run", action="store_true")
     args = ap.parse_args()
 
-    model_cfg = tomllib.loads((ROOT / "config/model.toml").read_text())
+    model_cfg = load_model_config()
     base = model_cfg["endpoint"]["base_url"].rstrip("/")
     base_model = model_cfg["model"]["base_model"]
     profile_name = model_cfg["model"]["id"].split(":", 1)[1]
@@ -108,7 +109,6 @@ def main() -> int:
 
     snapshot = {
         "taken_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
-        "base_url": base,
         "omlx_version": (status or {}).get("version") if isinstance(status, dict) else None,
         "status": status if isinstance(status, dict) else {"http": status_code},
         "base_model": model,

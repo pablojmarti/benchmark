@@ -5,7 +5,7 @@
 # If you change a value here, change the server alias to match (and log it in NOTES.md).
 
 [endpoint]
-base_url = "https://llm.example.invalid"     # no /v1; each harness adds its own path
+# base_url lives in config/local.toml (gitignored) or LOCAL_LLM_BASE_URL; see runner/benchconfig.py
 keychain_service = "local-llm-benchmark"     # read by the runner only, never by agents
 
 [model]

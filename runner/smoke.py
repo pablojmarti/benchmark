@@ -36,6 +36,8 @@ from http.client import HTTPConnection, HTTPSConnection
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+from benchconfig import load_model_config
+
 ROOT = Path(__file__).resolve().parent.parent
 TIMEOUT_S = 300
 PROMPT = (
@@ -164,7 +166,7 @@ def summarize_capture(paths: dict[str, Path]) -> None:
 
 
 def load_config() -> tuple[dict, dict]:
-    model = tomllib.loads((ROOT / "config/model.toml").read_text())
+    model = load_model_config()
     harnesses = tomllib.loads((ROOT / "config/harnesses.toml").read_text())
     return model, harnesses
 
