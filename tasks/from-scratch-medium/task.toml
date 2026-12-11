@@ -1,0 +1,5 @@
+id = "from-scratch-medium"
+category = "from-scratch"
+difficulty = "medium"
+time_limit_s = 1200
+description = "Write verrange.py: parse versions and version ranges (comparators, AND/OR, caret, tilde, wildcards, partial versions) to an exact spec; satisfies() and max_satisfying(). Empty repo."
