@@ -1,0 +1,5 @@
+id = "add-feature-hard"
+category = "add-feature"
+difficulty = "hard"
+time_limit_s = 1800
+description = "Key-value store with an append-only JSON-lines log: add nested transactions (begin/commit/rollback, context manager) with read-your-writes, nothing on disk until the outermost commit, and crash atomicity (a truncated commit is lost entirely on replay)."
