@@ -1,0 +1,5 @@
+id = "refactor-medium"
+category = "refactor"
+difficulty = "medium"
+time_limit_s = 1200
+description = "Replace a mutable global CONFIG dict (read by 4 modules, mutated by load_config) with a frozen Settings dataclass passed explicitly; exact new signatures given; visible tests must be updated too."
