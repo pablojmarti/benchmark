@@ -102,3 +102,4 @@
 - `*.pem` is gitignored as a backstop (the App's private key lives in `~/.config/benchywenchy-agent/`, outside the repo).
 - For Phase 3: before saving transcripts or results, redact the endpoint URL and `/Users/<name>` paths as well as the key, because `results/transcripts/` will be public.
 - Agent git identity: commits and pushes come from the GitHub App `benchywenchy-agent-pjm[bot]`, through this repo's local git config. No agent uses the user's credentials.
+- Commit signing: skipped (user, 2026-12-10). Only the App can push, and the ruleset forces every change through a PR the user reviews. If it's wanted later: the bot's commits can only show "Verified" if they're created through the GitHub API (`createCommitOnBranch`), and the user's own commits need their own signing key.
