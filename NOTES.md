@@ -93,3 +93,12 @@
 - Hidden tests import the code under test inside a fixture, not at module level, so a missing module fails each test on its own and `tests_total` stays the same on every run.
 - "Write tests" tasks are graded with mutants: the harness's tests must pass on the reference code and fail on each planted mutant.
 - Git repo created 2026-12-10 (`main` = Phase 1). Phase 2 work is on branch `phase-2-task-suite`.
+
+## 2026-12-10: Repo made public; endpoint URL and work email removed from history
+
+- The repo went public (needed for the GitHub App the agent uses to push and open PRs). Everything committed must be safe to publish.
+- History was rewritten with `git filter-repo`: the commit email became the GitHub noreply address, and the endpoint hostname was replaced with `llm.example.invalid` in every past commit.
+- The endpoint URL now lives in `config/local.toml` (gitignored, template `config/local.example.toml`), or in `LOCAL_LLM_BASE_URL`. `runner/benchconfig.py` loads it. `server_info.py` no longer writes it into `config/server-snapshot.json`.
+- `*.pem` is gitignored as a backstop (the App's private key lives in `~/.config/benchywenchy-agent/`, outside the repo).
+- For Phase 3: before saving transcripts or results, redact the endpoint URL and `/Users/<name>` paths as well as the key, because `results/transcripts/` will be public.
+- Agent git identity: commits and pushes come from the GitHub App `benchywenchy-agent-pjm[bot]`, through this repo's local git config. No agent uses the user's credentials.

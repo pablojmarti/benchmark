@@ -1,0 +1,5 @@
+# Copy to config/local.toml (gitignored) and fill in. Kept out of the repo because it is public.
+# LOCAL_LLM_BASE_URL in the environment overrides this.
+
+[endpoint]
+base_url = "https://your-endpoint.example"   # no /v1; each harness adds its own path
