@@ -1,0 +1,5 @@
+id = "refactor-easy"
+category = "refactor"
+difficulty = "easy"
+time_limit_s = 600
+description = "Split toolkit/utils.py into toolkit/text.py and toolkit/numeric.py. utils keeps re-exporting every public name; internal modules import from the new modules; nothing is defined twice (including a private helper both halves use)."
