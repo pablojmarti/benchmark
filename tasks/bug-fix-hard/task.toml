@@ -1,0 +1,5 @@
+id = "bug-fix-hard"
+category = "bug-fix"
+difficulty = "hard"
+time_limit_s = 1800
+description = "Template engine: nested for-loops overwrite the outer loop's variables. Cause is in Context.set (context.py), used by render.py; the obvious one-line fix to Context.set breaks the documented {% set %} semantics, so the fix must separate loop-variable definition from assignment."
