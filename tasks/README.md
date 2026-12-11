@@ -38,7 +38,7 @@ description = "One line for humans: what the task is and what makes it hard."
    def test_add(calc):
        assert calc.add(2, 3) == 5
    ```
-3. **Stdlib only.** Code in `repo/` and `reference/` uses only the Python standard library. Any tests the harness can see use `unittest`, not pytest: the harness's `python3` has no pytest (see NOTES.md, 2026-12-10).
+3. **Stdlib only.** Code in `repo/` and `reference/` uses only the Python standard library. Any tests the harness can see use `unittest`, not pytest: the harness's `python3` has no pytest (see NOTES.local.md, 2026-12-10).
 4. **The prompt is the whole spec.** Hidden tests may check only behaviour that the prompt or the visible code defines: names, signatures, file names, error types and output formats. Never mention hidden tests in the prompt. The same `prompt.md` goes to every harness.
 5. **Original tasks only.** Don't copy from HumanEval, MBPP, SWE-bench, LeetCode or similar sets, because the model may have memorised them.
 6. **`reference/` is a full copy of the finished repo,** not a diff. Keep it in sync with `repo/` apart from the intended change.

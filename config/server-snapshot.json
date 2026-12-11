@@ -251,7 +251,6 @@
       "off"
     ]
   },
-  "base_url": "https://llm.example.invalid",
   "omlx_version": "0.8.5",
   "profiles": {
     "bench": {

@@ -25,7 +25,7 @@ Exact commands the next phase will run, with example arguments.
 
 ## Decisions made
 
-Short list. Link to the dated `NOTES.md` entry for the reasoning.
+Short list. Link to the dated `NOTES.local.md` entry for the reasoning.
 
 ## Known issues and open questions
 

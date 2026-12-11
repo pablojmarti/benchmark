@@ -38,15 +38,15 @@ claude  PASS  7s
 
 ## Decisions made
 
-See NOTES.md, 2026-12-10 "Phase 1 setup decisions": server alias for sampling, thinking on, Pi on openai-completions, a fresh Claude config dir per run, workdirs in $TMPDIR.
+See NOTES.local.md, 2026-12-10 "Phase 1 setup decisions": server alias for sampling, thinking on, Pi on openai-completions, a fresh Claude config dir per run, workdirs in $TMPDIR.
 
 ## Known issues and open questions
 
 - The server profile is created with `config/create-bench-profile.sh` (oMLX admin API). Both harnesses used it.
 - RESOLVED: Claude Code works with `/v1/messages` directly, so no LiteLLM. Pi works with `apiKey: "$LOCAL_LLM_API_KEY"`.
 - SETTLED 2026-12-10 (capture `runs/smoke/20261210-185514`): both harnesses send model `:bench`, effort `high` and max tokens 32768, and neither sends temperature/top_p/top_k. Recheck with `uv run runner/smoke.py --capture` after any harness upgrade. Remaining unknown, which doesn't block anything: whether oMLX maps Anthropic `output_config.effort` the same way as OpenAI `reasoning_effort`.
-- DONE: `config/server-snapshot.json` saved (oMLX 0.8.5). It shows `force_sampling: false`, so client-sent sampling values can override `:bench`. See NOTES.md, "Server snapshot and oMLX override behaviour".
-- Phase 3: Claude Code's token usage via this server is odd (see NOTES.md, "First real smoke test").
+- DONE: `config/server-snapshot.json` saved (oMLX 0.8.5). It shows `force_sampling: false`, so client-sent sampling values can override `:bench`. See NOTES.local.md, "Server snapshot and oMLX override behaviour".
+- Phase 3: Claude Code's token usage via this server is odd (see NOTES.local.md, "First real smoke test").
 - The Pi leak check is a heuristic (it looks for "gondolin", "herdr" or ".pi/agent" in the output, and checks the agent dir holds only models.json before the run).
 - The Pi version is not yet recorded in the output. Phase 3's results file must include it.
 

@@ -12,7 +12,7 @@ A benchmark that compares **coding harnesses** (Pi, Claude Code, later maybe ope
 
 1. Read `PLAN.md`. Find the current phase: the first phase with no `handoff/phase-N.md` marked `Status: done`.
 2. Read the previous phase's handoff (`handoff/phase-<N-1>.md`) and run its verify command. If it fails, fix that first and tell the user.
-3. Read `NOTES.md` if it exists (running log of decisions and gotchas).
+3. Read `NOTES.local.md` if it exists (running log of decisions and gotchas).
 4. Work only on the current phase. Do not start the next phase until the current "Done when" is met and the user agrees.
 
 ## End of every phase
@@ -47,14 +47,15 @@ A benchmark that compares **coding harnesses** (Pi, Claude Code, later maybe ope
 ### Changing the plan
 
 - If something in `PLAN.md` turns out wrong or impractical, propose the change to the user first, then update `PLAN.md`. Do not silently drift from it.
-- Log non-obvious decisions and gotchas (e.g. "Claude Code needs LiteLLM because…") in `NOTES.md` with the date.
+- Log non-obvious decisions and gotchas (e.g. "Claude Code needs LiteLLM because…") in `NOTES.local.md` with the date.
+- `NOTES.local.md` is local only: gitignored, never committed, because the repo is public. Don't `git add -f` it, and don't copy its contents into committed files.
 
 ## Layout (planned, create as phases need it)
 
 ```
 PLAN.md            scope and phases
 AGENTS.md          this file
-NOTES.md           dated log of decisions and gotchas
+NOTES.local.md     dated log of decisions and gotchas (local only, gitignored)
 handoff/           TEMPLATE.md + phase-N.md, one per finished (or paused) phase
 config/            locked model settings, harness connection configs (no secrets)
 tasks/<id>/

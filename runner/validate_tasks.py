@@ -37,7 +37,7 @@ TASKS_DIR = ROOT / "tasks"
 
 CATEGORIES = ("bug-fix", "add-feature", "refactor", "from-scratch", "write-tests")
 DIFFICULTIES = ("easy", "medium", "hard")
-TIME_LIMIT_S = {"easy": 600, "medium": 1200, "hard": 1800}  # decided 2026-12-10, see NOTES.md
+TIME_LIMIT_S = {"easy": 600, "medium": 1200, "hard": 1800}  # decided 2026-12-10, see NOTES.local.md
 REQUIRED_FIELDS = {"id": str, "category": str, "difficulty": str, "time_limit_s": int, "description": str}
 HIDDEN_TESTS_TIMEOUT_S = 120
 

@@ -30,7 +30,7 @@
 - **Harness workdirs live outside this repo** (in `$TMPDIR`), so neither harness finds this repo's `AGENTS.md`/`CLAUDE.md` by walking up parent dirs.
 - **API key handling (both harnesses):**
   - The key lives only in the macOS Keychain (service `local-llm-benchmark`). I add it myself in my own terminal with `security add-generic-password -a "$USER" -s local-llm-benchmark -w`, so it never enters an agent session. No `.env` file.
-  - The base URL is not secret and goes in `config/` (`https://llm.example.invalid`).
+  - The base URL is not secret, but the repo is public, so it stays out of git: `config/local.toml` (gitignored, template `config/local.example.toml`) or `LOCAL_LLM_BASE_URL`.
   - The runner reads the key from the Keychain at run time and passes it only in the child process env (`ANTHROPIC_AUTH_TOKEN` for Claude Code, `LOCAL_LLM_API_KEY` for Pi, referenced from the temp `models.json` as `"$LOCAL_LLM_API_KEY"` so the key never touches disk). Never on the command line, so it doesn't show up in `ps`.
   - Coding agents in this repo are blocked from reading the key by deny rules in `.claude/settings.json` (Keychain lookups and `.env` files).
   - The runner never prints or logs the env, and deletes Pi's temp agent dir after each run.
