@@ -1,0 +1,5 @@
+id = "from-scratch-hard"
+category = "from-scratch"
+difficulty = "hard"
+time_limit_s = 1800
+description = "Write sheet.py: a spreadsheet engine with formulas (arithmetic, precedence, unary minus, SUM/MIN/MAX with ranges), live recalculation, error values with propagation, cycle detection, and 999-cell dependency chains. Empty repo, exact spec."
