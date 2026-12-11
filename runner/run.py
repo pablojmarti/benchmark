@@ -18,9 +18,14 @@ resumed by running the same command again.
 
 Order: attempt -> task -> harness, so both harnesses see the endpoint at about the same time.
 
-`passed` comes only from the hidden tests (all must pass). `status` is separate: ok, timeout
-(killed at the time limit) or crash (non-zero exit, or the harness could not start).
-A timed-out run is still graded on whatever it left behind.
+`status` is ok, timeout (killed at the time limit) or crash (non-zero exit, or the harness
+could not start). `passed` is true only if all hidden tests pass AND the run did not time out
+(decided 2026-12-11). A timed-out run is still graded, so tests_passed/tests_total show how far
+it got, but it never counts as passed.
+
+Nothing saved under runs/ (transcripts, stderr, the final workdir, results rows) contains the
+API key or the endpoint URL/hostname: they are replaced with <REDACTED> and <ENDPOINT>.
+Raw harness output is written to the temp dir outside the repo and only scrubbed copies are kept.
 
 Run the real mode yourself (in your terminal, or `! uv run runner/run.py ...` in a session).
 Agents must not trigger the Keychain lookup.
@@ -41,7 +46,7 @@ import tomllib
 from datetime import datetime, timezone
 from pathlib import Path
 
-from smoke import build_launch, load_config, probe, read_key, redact
+from smoke import build_launch, endpoint_strings, load_config, probe, read_key, redact
 from validate_tasks import TASKS_DIR, find_tasks, run_hidden_tests
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -119,6 +124,25 @@ def harness_version(h: dict) -> str | None:
     return (r.stdout.strip() or r.stderr.strip()).splitlines()[0] if r.returncode == 0 else None
 
 
+def scrub_tree(root: Path, key: str, endpoint: list[str]) -> bool:
+    """Redact the key and endpoint strings in every file under root, in place. True if the key was found."""
+    found = False
+    needles = [s.encode() for s in ([key] if key else []) + list(endpoint)]
+    for f in root.rglob("*"):
+        if f.is_symlink() or not f.is_file():
+            continue
+        data = f.read_bytes()
+        if not any(n in data for n in needles):
+            continue
+        if key and key.encode() in data:
+            found = True
+            data = data.replace(key.encode(), b"<REDACTED>")
+        for s in endpoint:
+            data = data.replace(s.encode(), b"<ENDPOINT>")
+        f.write_bytes(data)
+    return found
+
+
 # --- one run --------------------------------------------------------------------------
 
 def run_one(name: str, h: dict, model_cfg: dict, key: str, task_dir: Path, attempt: int,
@@ -138,24 +162,25 @@ def run_one(name: str, h: dict, model_cfg: dict, key: str, task_dir: Path, attem
         cmd, env = build_launch(name, model_cfg, h, key, prompt, state_dir, base_url)
 
         started_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
-        stdout_path, stderr_path = out_dir / "stdout.raw", out_dir / "stderr.raw"
+        # Raw output stays in tmp (outside the repo); only scrubbed copies go to out_dir.
+        stdout_path, stderr_path = tmp / "stdout.raw", tmp / "stderr.raw"
         code, duration, start_error = run_child(cmd, env, workdir, limit, stdout_path, stderr_path)
+        hide = endpoint_strings(base_url)
 
-        # Save redacted copies only; the raw files may hold the key.
         leaked = False
         for raw, final in ((stdout_path, out_dir / "transcript.jsonl"), (stderr_path, out_dir / "stderr.txt")):
-            text, hit = redact(raw.read_text(errors="replace"), key)
+            text, hit = redact(raw.read_text(errors="replace"), key, hide)
             leaked |= hit
             final.write_text(text)
-            raw.unlink()
         if start_error:
             (out_dir / "stderr.txt").write_text(start_error + "\n")
-        if leaked:
-            print(f"WARNING: {name} output contained the API key; redacted before saving.", file=sys.stderr)
 
         grade = run_hidden_tests(workdir, task_dir / "hidden_tests")
         shutil.copytree(workdir, out_dir / "workdir", symlinks=True)  # final state, for failure analysis
-        (out_dir / "grade.txt").write_text(grade.output)
+        leaked |= scrub_tree(out_dir / "workdir", key, hide)
+        (out_dir / "grade.txt").write_text(redact(grade.output, key, hide)[0])
+        if leaked:
+            print(f"WARNING: {name} run contained the API key; redacted before saving.", file=sys.stderr)
 
         if start_error:
             status = "crash"
@@ -170,7 +195,7 @@ def run_one(name: str, h: dict, model_cfg: dict, key: str, task_dir: Path, attem
             "category": meta["category"],
             "difficulty": meta["difficulty"],
             "attempt": attempt,
-            "passed": grade.all_passed,
+            "passed": grade.all_passed and status != "timeout",
             "tests_passed": grade.passed,
             "tests_total": grade.total,
             "duration_s": round(duration, 1),
@@ -258,7 +283,7 @@ def main() -> int:
         print(f"[{time.strftime('%H:%M:%S')}] {i}/{len(todo)} {name} {task_id} attempt {attempt} ...", flush=True)
         row = run_one(name, harness_cfg[name], model_cfg, key, all_tasks[task_id], attempt, out_dir,
                       versions[name])
-        line, leaked = redact(json.dumps(row), key)
+        line, leaked = redact(json.dumps(row), key, endpoint_strings(model_cfg["endpoint"]["base_url"]))
         if leaked:
             print("FAIL: API key found in a results row; stopping.", file=sys.stderr)
             return 1
