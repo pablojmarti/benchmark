@@ -9,3 +9,4 @@ __pycache__/
 # public repo: keep local endpoint details and keys out
 config/local.toml
 *.pem
+NOTES.local.md

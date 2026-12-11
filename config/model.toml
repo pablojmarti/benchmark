@@ -2,7 +2,7 @@
 #
 # The server is authoritative: the alias below must exist on the endpoint and force
 # these sampling values, whatever the client sends. Harnesses only request the alias.
-# If you change a value here, change the server alias to match (and log it in NOTES.md).
+# If you change a value here, change the server alias to match (and log it in NOTES.local.md).
 
 [endpoint]
 # base_url lives in config/local.toml (gitignored) or LOCAL_LLM_BASE_URL; see runner/benchconfig.py
