@@ -289,6 +289,34 @@ def pi_models_json(model_cfg: dict, pi_cfg: dict, base_url: str) -> dict:
     }
 
 
+def build_launch(name: str, model_cfg: dict, h: dict, key: str, prompt: str, state_dir: Path,
+                 base_url: str) -> tuple[list[str], dict[str, str]]:
+    """Return (cmd, env) for one harness run. Shared by smoke.py and run.py.
+
+    state_dir must be a fresh, empty dir: Pi's --agent-dir (gets models.json) or
+    Claude Code's CLAUDE_CONFIG_DIR. The key goes only into the returned env.
+    """
+    env = base_env() | dict(h.get("env", {}))
+    values = {
+        "prompt": prompt,
+        "model": model_cfg["model"]["id"],
+        "agent_dir": str(state_dir),
+        "effort": model_cfg["thinking"]["effort"],
+    }
+    if name == "pi":
+        (state_dir / "models.json").write_text(json.dumps(pi_models_json(model_cfg, h, base_url), indent=2))
+    elif name == "claude":
+        env |= {
+            "CLAUDE_CONFIG_DIR": str(state_dir),
+            "ANTHROPIC_BASE_URL": base_url,
+            "ANTHROPIC_MODEL": model_cfg["model"]["id"],
+            "ANTHROPIC_DEFAULT_HAIKU_MODEL": model_cfg["model"]["id"],
+            "CLAUDE_CODE_MAX_OUTPUT_TOKENS": str(model_cfg["model"]["max_output_tokens"]),
+        }
+    env[h["key_env"]] = key
+    return [h["binary"], *fill(h["args"], values)], env
+
+
 def run_harness(name: str, model_cfg: dict, h: dict, key: str, out_dir: Path, dry: bool,
                 capture: bool = False) -> tuple[bool, str]:
     # Workdir lives outside the repo so neither harness discovers this repo's AGENTS.md/CLAUDE.md.
@@ -297,31 +325,12 @@ def run_harness(name: str, model_cfg: dict, h: dict, key: str, out_dir: Path, dr
     workdir.mkdir()
     state_dir.mkdir()
 
-    env = base_env() | dict(h.get("env", {}))
-    values = {
-        "prompt": PROMPT,
-        "model": model_cfg["model"]["id"],
-        "agent_dir": str(state_dir),
-        "effort": model_cfg["thinking"]["effort"],
-    }
     base_url = model_cfg["endpoint"]["base_url"].rstrip("/")
     proxy = None
     if capture and not dry:
         proxy = start_capture_proxy(base_url, out_dir / f"{name}.capture.jsonl", key)
         base_url = f"http://127.0.0.1:{proxy.server_address[1]}"
-    if name == "pi":
-        (state_dir / "models.json").write_text(json.dumps(pi_models_json(model_cfg, h, base_url), indent=2))
-        env[h["key_env"]] = key
-    else:
-        env |= {
-            "CLAUDE_CONFIG_DIR": str(state_dir),
-            "ANTHROPIC_BASE_URL": base_url,
-            "ANTHROPIC_MODEL": model_cfg["model"]["id"],
-            "ANTHROPIC_DEFAULT_HAIKU_MODEL": model_cfg["model"]["id"],
-            "CLAUDE_CODE_MAX_OUTPUT_TOKENS": str(model_cfg["model"]["max_output_tokens"]),
-            h["key_env"]: key,
-        }
-    cmd = [h["binary"], *fill(h["args"], values)]
+    cmd, env = build_launch(name, model_cfg, h, key, PROMPT, state_dir, base_url)
 
     try:
         if dry:
