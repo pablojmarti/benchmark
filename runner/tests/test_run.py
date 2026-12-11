@@ -50,12 +50,16 @@ Path("seen.json").write_text(json.dumps({{
     "files": sorted(str(p) for p in Path(".").rglob("*")),
     "key_in_env": os.environ.get("FAKE_KEY_ENV") == {FAKE_KEY!r},
 }}))
-print(json.dumps({{"type": "start", "key": os.environ.get("FAKE_KEY_ENV")}}), flush=True)
+print(json.dumps({{"type": "start", "key": os.environ.get("FAKE_KEY_ENV"),
+                  "url": os.environ.get("FAKE_URL")}}), flush=True)
+print("connecting to " + os.environ.get("FAKE_URL", "").split("//")[-1].split(":")[0], file=sys.stderr)
+Path("notes.txt").write_text("endpoint " + os.environ.get("FAKE_URL", "") + " key " + os.environ.get("FAKE_KEY_ENV", ""))
 if mode == "fix":
     Path("calc.py").write_text({FIXED!r})
 elif mode == "crash":
     sys.exit(3)
 elif mode == "hang":
+    Path("calc.py").write_text({FIXED!r})  # correct code, but the run never finishes
     # a grandchild that would write a marker later, unless the process group is killed
     subprocess.Popen([sys.executable, "-c", "import pathlib, sys, time; time.sleep(3); "
                       "pathlib.Path(sys.argv[1]).write_text('alive')", sys.argv[3]])
@@ -63,7 +67,7 @@ elif mode == "hang":
 '''
 
 MODEL_CFG = {
-    "endpoint": {"base_url": "http://127.0.0.1:9"},
+    "endpoint": {"base_url": "http://bench-endpoint.example.invalid:8000"},
     "model": {"id": "fake-model:bench", "context_window": 1000, "max_output_tokens": 100},
     "thinking": {"enabled": True, "effort": "high"},
 }
@@ -88,7 +92,7 @@ def fake(tmp_path: Path, mode: str, *extra: str) -> dict:
     script = tmp_path / "fake_harness.py"
     script.write_text(FAKE_HARNESS)
     return {"binary": sys.executable, "args": [str(script), mode, "{prompt}", *extra],
-            "key_env": "FAKE_KEY_ENV", "env": {}}
+            "key_env": "FAKE_KEY_ENV", "env": {"FAKE_URL": MODEL_CFG["endpoint"]["base_url"]}}
 
 
 def go(tmp_path, task, h, **kw) -> tuple[dict, Path]:
@@ -138,16 +142,24 @@ def test_timeout_kills_process_group(tmp_path, task, monkeypatch):
     start = time.monotonic()
     row, _ = go(tmp_path, task, fake(tmp_path, "hang", str(marker)), time_limit_s=1)
     assert row["status"] == "timeout" and row["exit_code"] is None
+    assert (row["tests_passed"], row["tests_total"]) == (2, 2)  # graded, but...
+    assert row["passed"] is False                              # ...a timeout never passes
     assert time.monotonic() - start < 15
     time.sleep(3.5)  # the grandchild would have written the marker by now
     assert not marker.exists()
 
 
-def test_key_is_redacted_from_transcript(tmp_path, task):
+def test_key_and_endpoint_never_saved(tmp_path, task):
     _, out_dir = go(tmp_path, task, fake(tmp_path, "noop"))
-    text = (out_dir / "transcript.jsonl").read_text()
-    assert FAKE_KEY not in text and "<REDACTED>" in text
-    assert not list(out_dir.glob("*.raw"))
+    assert "<REDACTED>" in (out_dir / "transcript.jsonl").read_text()
+    assert "<ENDPOINT>" in (out_dir / "stderr.txt").read_text()
+    assert "<ENDPOINT>" in (out_dir / "workdir" / "notes.txt").read_text()
+    host = "bench-endpoint.example.invalid"
+    for f in out_dir.rglob("*"):
+        if f.is_file():
+            data = f.read_bytes()
+            assert FAKE_KEY.encode() not in data and host.encode() not in data, f
+    assert not list(out_dir.rglob("*.raw"))
 
 
 def test_workdir_is_outside_repo_and_cleaned_up(tmp_path, task, monkeypatch):
