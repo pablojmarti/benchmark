@@ -1,0 +1,5 @@
+id = "add-feature-easy"
+category = "add-feature"
+difficulty = "easy"
+time_limit_s = 600
+description = "Add max_length to slugify() and unique_slug(): cut at word boundaries, hard-cut a single long word, keep unique suffixes within the limit. One file, precise spec in the prompt."
