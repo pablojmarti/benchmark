@@ -32,8 +32,8 @@ Nothing the runner saves (results rows, transcripts, stderr, the final workdir) 
 key, the endpoint URL/hostname or a home-dir path: they become <REDACTED>, <ENDPOINT> and
 /Users/<USER>. Raw harness output is written to the temp dir outside the repo and only scrubbed
 copies are kept. The compact public transcript drops streaming deltas (Pi message_update,
-Claude Code thinking_tokens) and Pi's agent_end message dump; every message, tool call and
-usage count is still there.
+Claude Code thinking_tokens) and Pi's repeated copies of messages (message_start, and the
+messages inside turn_end / agent_end); every message, tool call and usage count is still there.
 
 --check needs no key: the runner stores a fingerprint of the key (length + SHA-256, never the
 key) in config/key-fingerprint.json (gitignored), and --check looks for any substring with
@@ -188,10 +188,11 @@ def compact_transcript(name: str, transcript: str) -> str:
             out.append(line)
             continue
         t = d.get("type")
-        if name == "pi" and t == "message_update":
-            continue
-        if name == "pi" and t == "agent_end" and "messages" in d:
-            d = {k: v for k, v in d.items() if k != "messages"}  # repeats every message_end
+        if name == "pi" and t in ("message_update", "message_start"):
+            continue  # deltas, and the start of a message that message_end repeats in full
+        if name == "pi" and t in ("agent_end", "turn_end"):
+            # agent_end repeats every message; turn_end repeats the turn's messages
+            d = {k: v for k, v in d.items() if k not in ("messages", "message", "toolResults")}
             line = json.dumps(d)
         if name == "claude" and t == "system" and d.get("subtype") == "thinking_tokens":
             continue
