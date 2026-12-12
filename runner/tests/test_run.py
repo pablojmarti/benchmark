@@ -53,6 +53,7 @@ Path("seen.json").write_text(json.dumps({{
 print(json.dumps({{"type": "start", "key": os.environ.get("FAKE_KEY_ENV"),
                   "url": os.environ.get("FAKE_URL")}}), flush=True)
 print("connecting to " + os.environ.get("FAKE_URL", "").split("//")[-1].split(":")[0], file=sys.stderr)
+print(json.dumps({{"type": "log", "path": "/Users/someone/project/x.py"}}), flush=True)
 Path("notes.txt").write_text("endpoint " + os.environ.get("FAKE_URL", "") + " key " + os.environ.get("FAKE_KEY_ENV", ""))
 if mode == "fix":
     Path("calc.py").write_text({FIXED!r})
@@ -213,3 +214,94 @@ def test_pi_cut_off_mid_run_counts_what_finished():
 @pytest.mark.parametrize("name", ["pi", "claude", "fake"])
 def test_empty_transcript_is_all_null(name):
     assert run.parse_metrics(name, "") == {"tokens_in": None, "tokens_out": None, "tool_calls": None}
+
+
+# --- public transcripts, home paths, --check -------------------------------------------
+
+def test_public_transcript_is_scrubbed_and_row_points_to_it(tmp_path, task):
+    pub = tmp_path / "results" / "transcripts" / "trial"
+    row, out_dir = go(tmp_path, task, fake(tmp_path, "fix"), public_dir=pub)
+    public = pub / "fake-calc-easy-1.jsonl"
+    assert public.is_file() and row["transcript_path"] == str(public)
+    for f in [public, *out_dir.rglob("*")]:
+        if f.is_file():
+            text = f.read_text(errors="replace")
+            assert FAKE_KEY not in text and "bench-endpoint.example.invalid" not in text, f
+            assert "/Users/someone" not in text, f
+    assert "/Users/<USER>/project" in public.read_text()
+
+
+def test_scrub_home_paths_is_idempotent():
+    text, _ = run.scrub('"/Users/alice/a" /home/bob/b', "", [])
+    assert text == '"/Users/<USER>/a" /home/<USER>/b'
+    assert run.scrub(text, "", [])[0] == text
+
+
+@pytest.mark.parametrize("name", ["pi", "claude"])
+def test_compact_transcript_keeps_metrics(name):
+    full = (FIXTURES / f"{name}_hello.jsonl").read_text()
+    noisy = full + json.dumps({"type": "message_update", "usage": {}}) + "\n" + \
+        json.dumps({"type": "system", "subtype": "thinking_tokens"}) + "\n"
+    compact = run.compact_transcript(name, noisy)
+    assert run.parse_metrics(name, compact) == run.parse_metrics(name, full)
+    dropped = '"message_update"' if name == "pi" else '"thinking_tokens"'
+    assert dropped not in compact
+
+
+def test_key_fingerprint_finds_embedded_key_only():
+    fp = run.key_fingerprint(FAKE_KEY)
+    assert FAKE_KEY not in json.dumps(fp)
+    assert run.contains_key('{"h": "Bearer ' + FAKE_KEY + '"}', fp)
+    assert not run.contains_key(FAKE_KEY[:-1] + "X", fp)
+    assert not run.contains_key("", fp)
+
+
+def _results(tmp_path: Path, rows: list[dict]) -> Path:
+    out = tmp_path / "res.jsonl"
+    out.write_text("".join(json.dumps(r) + "\n" for r in rows))
+    return out
+
+
+def _row(tmp_path: Path, harness: str, task_id: str, attempt: int, **kw) -> dict:
+    t = tmp_path / f"{harness}-{task_id}-{attempt}.jsonl"
+    t.write_text(kw.pop("transcript", '{"type": "x"}\n'))
+    return {f: None for f in run.FIELDS} | {"harness": harness, "task_id": task_id, "attempt": attempt,
+                                            "status": "ok", "passed": True, "transcript_path": str(t)} | kw
+
+
+def check(tmp_path, rows, fp=None, attempts=1):
+    fp = fp if fp is not None else run.key_fingerprint(FAKE_KEY)
+    return run.check(_results(tmp_path, rows), ["t1"], ["pi", "claude"], attempts,
+                     ["http://bench-endpoint.example.invalid", "bench-endpoint.example.invalid"], fp)
+
+
+def test_check_passes_complete_clean_file(tmp_path):
+    assert check(tmp_path, [_row(tmp_path, "pi", "t1", 1), _row(tmp_path, "claude", "t1", 1)]) == []
+
+
+def test_check_finds_missing_duplicate_and_bad_rows(tmp_path):
+    rows = [_row(tmp_path, "pi", "t1", 1), _row(tmp_path, "pi", "t1", 1),
+            _row(tmp_path, "pi", "t1", 2, status="timeout", passed=True)]
+    problems = "\n".join(check(tmp_path, rows, attempts=2))
+    assert "missing run ('claude', 't1', 1)" in problems
+    assert "missing run ('claude', 't1', 2)" in problems
+    assert "duplicate run ('pi', 't1', 1)" in problems
+    assert "timed out but passed" in problems
+
+
+@pytest.mark.parametrize("leak,msg", [
+    (FAKE_KEY, "API key"),
+    ("https://bench-endpoint.example.invalid/v1", "endpoint"),
+    ("/Users/alice/x", "home-dir path"),
+])
+def test_check_finds_leaks_in_transcripts(tmp_path, leak, msg):
+    rows = [_row(tmp_path, "pi", "t1", 1, transcript=json.dumps({"x": leak}) + "\n"),
+            _row(tmp_path, "claude", "t1", 1)]
+    problems = check(tmp_path, rows)
+    assert len(problems) == 1 and msg in problems[0]
+
+
+def test_check_without_fingerprint_fails(tmp_path):
+    rows = [_row(tmp_path, "pi", "t1", 1), _row(tmp_path, "claude", "t1", 1)]
+    problems = run.check(_results(tmp_path, rows), ["t1"], ["pi", "claude"], 1, [], None)
+    assert len(problems) == 1 and "fingerprint" in problems[0]
