@@ -10,3 +10,4 @@ __pycache__/
 config/local.toml
 *.pem
 NOTES.local.md
+config/key-fingerprint.json

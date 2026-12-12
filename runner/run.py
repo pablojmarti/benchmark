@@ -4,6 +4,8 @@ Usage:
     uv run runner/run.py --tasks bug-fix-easy refactor-medium --attempts 1 --out results/trial.jsonl
     uv run runner/run.py --attempts 3 --out results/full.jsonl      # all tasks
     uv run runner/run.py --dry-run --tasks bug-fix-easy             # no key, no network: print commands
+    uv run runner/run.py --check results/full.jsonl                 # verify a results file (no key, no network)
+    uv run runner/run.py --check results/trial.jsonl --tasks a b c --attempts 1
 
 Each run:
   1. copies the task's repo/ into a fresh workdir under $TMPDIR (outside this repo, so no
@@ -11,7 +13,10 @@ Each run:
   2. launches the harness unattended with prompt.md as the prompt, in its own process group,
      with the task's time limit; on timeout the whole group is killed
   3. grades the workdir with the hidden tests (never copied into the workdir)
-  4. appends one row to --out and saves the transcript plus the final workdir under runs/
+  4. appends one row to --out
+  5. saves a compact transcript to results/transcripts/<out name>/<harness>-<task>-<attempt>.jsonl
+     (public, committed), and the full transcript, stderr, grader output and final workdir under
+     runs/<batch>/ (scratch, gitignored)
 
 Rows already in --out (same harness, task, attempt) are skipped, so a stopped run can be
 resumed by running the same command again.
@@ -23,9 +28,16 @@ could not start). `passed` is true only if all hidden tests pass AND the run did
 (decided 2026-12-11). A timed-out run is still graded, so tests_passed/tests_total show how far
 it got, but it never counts as passed.
 
-Nothing saved under runs/ (transcripts, stderr, the final workdir, results rows) contains the
-API key or the endpoint URL/hostname: they are replaced with <REDACTED> and <ENDPOINT>.
-Raw harness output is written to the temp dir outside the repo and only scrubbed copies are kept.
+Nothing the runner saves (results rows, transcripts, stderr, the final workdir) contains the API
+key, the endpoint URL/hostname or a home-dir path: they become <REDACTED>, <ENDPOINT> and
+/Users/<USER>. Raw harness output is written to the temp dir outside the repo and only scrubbed
+copies are kept. The compact public transcript drops streaming deltas (Pi message_update,
+Claude Code thinking_tokens) and Pi's agent_end message dump; every message, tool call and
+usage count is still there.
+
+--check needs no key: the runner stores a fingerprint of the key (length + SHA-256, never the
+key) in config/key-fingerprint.json (gitignored), and --check looks for any substring with
+that fingerprint.
 
 Run the real mode yourself (in your terminal, or `! uv run runner/run.py ...` in a session).
 Agents must not trigger the Keychain lookup.
@@ -34,8 +46,10 @@ Agents must not trigger the Keychain lookup.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
+import re
 import shutil
 import signal
 import subprocess
@@ -53,6 +67,9 @@ ROOT = Path(__file__).resolve().parent.parent
 RUNS_DIR = ROOT / "runs"
 HARNESSES = ("pi", "claude")
 KILL_GRACE_S = 10  # SIGTERM first, SIGKILL after this many seconds
+FINGERPRINT = ROOT / "config/key-fingerprint.json"
+STATUSES = ("ok", "timeout", "crash")
+HOME_PATH = re.compile(r"/(Users|home)/(?!<USER>)[^/\s\"'\\<>:]+")
 
 FIELDS = (
     "harness", "model", "task_id", "category", "difficulty", "attempt", "passed",
@@ -124,23 +141,85 @@ def harness_version(h: dict) -> str | None:
     return (r.stdout.strip() or r.stderr.strip()).splitlines()[0] if r.returncode == 0 else None
 
 
+def scrub(text: str, key: str, endpoint: list[str]) -> tuple[str, bool]:
+    """redact() (key, endpoint) plus home-dir paths. Returns (text, key_found)."""
+    text, found = redact(text, key, endpoint)
+    return HOME_PATH.sub(r"/\1/<USER>", text), found
+
+
 def scrub_tree(root: Path, key: str, endpoint: list[str]) -> bool:
-    """Redact the key and endpoint strings in every file under root, in place. True if the key was found."""
+    """scrub() every file under root, in place. True if the key was found."""
     found = False
-    needles = [s.encode() for s in ([key] if key else []) + list(endpoint)]
+    home = HOME_PATH.pattern.encode()
     for f in root.rglob("*"):
         if f.is_symlink() or not f.is_file():
             continue
         data = f.read_bytes()
-        if not any(n in data for n in needles):
+        try:
+            text = data.decode()
+        except UnicodeDecodeError:  # binary: byte-level replace of key and endpoint only
+            new = data
+            if key and key.encode() in new:
+                found = True
+                new = new.replace(key.encode(), b"<REDACTED>")
+            for s in endpoint:
+                new = new.replace(s.encode(), b"<ENDPOINT>")
+            new = re.sub(home, rb"/\1/<USER>", new)
+            if new != data:
+                f.write_bytes(new)
             continue
-        if key and key.encode() in data:
-            found = True
-            data = data.replace(key.encode(), b"<REDACTED>")
-        for s in endpoint:
-            data = data.replace(s.encode(), b"<ENDPOINT>")
-        f.write_bytes(data)
+        new_text, hit = scrub(text, key, endpoint)
+        found |= hit
+        if new_text != text:
+            f.write_text(new_text)
     return found
+
+
+def compact_transcript(name: str, transcript: str) -> str:
+    """Drop streaming noise for the public copy; keep every message, tool call and usage count."""
+    out = []
+    for line in transcript.splitlines():
+        try:
+            d = json.loads(line)
+        except json.JSONDecodeError:
+            out.append(line)  # keep non-JSON lines (errors, warnings) as they are
+            continue
+        if not isinstance(d, dict):
+            out.append(line)
+            continue
+        t = d.get("type")
+        if name == "pi" and t == "message_update":
+            continue
+        if name == "pi" and t == "agent_end" and "messages" in d:
+            d = {k: v for k, v in d.items() if k != "messages"}  # repeats every message_end
+            line = json.dumps(d)
+        if name == "claude" and t == "system" and d.get("subtype") == "thinking_tokens":
+            continue
+        out.append(line)
+    return "".join(l + "\n" for l in out)
+
+
+# --- key fingerprint (lets --check find the key without knowing it) -----------------
+
+def key_fingerprint(key: str) -> dict:
+    extra = "".join(sorted({c for c in key if not c.isalnum()}))
+    return {"length": len(key), "sha256": hashlib.sha256(key.encode()).hexdigest(),
+            "charset": "[A-Za-z0-9" + re.escape(extra) + "]"}
+
+
+def write_fingerprint(key: str) -> None:
+    FINGERPRINT.write_text(json.dumps(key_fingerprint(key), indent=2) + "\n")
+
+
+def contains_key(text: str, fp: dict) -> bool:
+    """True if any substring of text has the key's length and SHA-256."""
+    n, digest = fp["length"], fp["sha256"]
+    for m in re.finditer(fp["charset"] + "{%d,}" % n, text):
+        run = m.group()
+        for i in range(len(run) - n + 1):
+            if hashlib.sha256(run[i:i + n].encode()).hexdigest() == digest:
+                return True
+    return False
 
 
 # --- metrics from transcripts -------------------------------------------------------
@@ -207,8 +286,13 @@ def parse_metrics(name: str, transcript: str) -> dict:
 # --- one run --------------------------------------------------------------------------
 
 def run_one(name: str, h: dict, model_cfg: dict, key: str, task_dir: Path, attempt: int,
-            out_dir: Path, version: str | None = None, time_limit_s: float | None = None) -> dict:
-    """Run one harness on one task once and return the results row."""
+            out_dir: Path, version: str | None = None, time_limit_s: float | None = None,
+            public_dir: Path | None = None) -> dict:
+    """Run one harness on one task once and return the results row.
+
+    out_dir gets the full scrubbed output (scratch). If public_dir is given, the compact public
+    transcript goes there and transcript_path points to it.
+    """
     meta = tomllib.loads((task_dir / "task.toml").read_text())
     prompt = (task_dir / "prompt.md").read_text()
     limit = time_limit_s if time_limit_s is not None else meta["time_limit_s"]
@@ -230,7 +314,7 @@ def run_one(name: str, h: dict, model_cfg: dict, key: str, task_dir: Path, attem
 
         leaked = False
         for raw, final in ((stdout_path, out_dir / "transcript.jsonl"), (stderr_path, out_dir / "stderr.txt")):
-            text, hit = redact(raw.read_text(errors="replace"), key, hide)
+            text, hit = scrub(raw.read_text(errors="replace"), key, hide)
             leaked |= hit
             final.write_text(text)
         if start_error:
@@ -239,9 +323,16 @@ def run_one(name: str, h: dict, model_cfg: dict, key: str, task_dir: Path, attem
         grade = run_hidden_tests(workdir, task_dir / "hidden_tests")
         shutil.copytree(workdir, out_dir / "workdir", symlinks=True)  # final state, for failure analysis
         leaked |= scrub_tree(out_dir / "workdir", key, hide)
-        (out_dir / "grade.txt").write_text(redact(grade.output, key, hide)[0])
+        (out_dir / "grade.txt").write_text(scrub(grade.output, key, hide)[0])
         if leaked:
             print(f"WARNING: {name} run contained the API key; redacted before saving.", file=sys.stderr)
+
+        transcript = out_dir / "transcript.jsonl"
+        if public_dir is not None:
+            public_dir.mkdir(parents=True, exist_ok=True)
+            public = public_dir / f"{name}-{meta['id']}-{attempt}.jsonl"
+            public.write_text(compact_transcript(name, transcript.read_text()))
+            transcript = public
 
         if start_error:
             status = "crash"
@@ -262,8 +353,8 @@ def run_one(name: str, h: dict, model_cfg: dict, key: str, task_dir: Path, attem
             "duration_s": round(duration, 1),
             **parse_metrics(name, (out_dir / "transcript.jsonl").read_text()),
             "status": status,
-            "transcript_path": str((out_dir / "transcript.jsonl").relative_to(ROOT))
-            if out_dir.is_relative_to(ROOT) else str(out_dir / "transcript.jsonl"),
+            "transcript_path": str(transcript.relative_to(ROOT)) if transcript.is_relative_to(ROOT)
+            else str(transcript),
             "harness_version": version,
             "exit_code": code,
             "time_limit_s": limit,
@@ -293,6 +384,57 @@ def plan_runs(task_ids: list[str], harnesses: list[str], attempts: int,
             if (h, t, a) not in done]
 
 
+def check(out: Path, task_ids: list[str], harnesses: list[str], attempts: int,
+          endpoint: list[str], fp: dict | None) -> list[str]:
+    """Return problems with a results file: missing/duplicate/unexpected rows, bad fields, leaks."""
+    problems: list[str] = []
+    if not out.exists():
+        return [f"{out} does not exist"]
+    rows = []
+    for n, line in enumerate(out.read_text().splitlines(), 1):
+        if not line.strip():
+            continue
+        try:
+            rows.append(json.loads(line))
+        except json.JSONDecodeError:
+            problems.append(f"line {n}: not JSON")
+    expected = {(h, t, a) for a in range(1, attempts + 1) for t in task_ids for h in harnesses}
+    seen: dict[tuple, int] = {}
+    files = [out]
+    for r in rows:
+        k = (r.get("harness"), r.get("task_id"), r.get("attempt"))
+        seen[k] = seen.get(k, 0) + 1
+        missing = [f for f in FIELDS if f not in r]
+        if missing:
+            problems.append(f"{k}: missing fields {missing}")
+        if r.get("status") not in STATUSES:
+            problems.append(f"{k}: bad status {r.get('status')!r}")
+        if r.get("status") == "timeout" and r.get("passed"):
+            problems.append(f"{k}: timed out but passed")
+        tp = r.get("transcript_path")
+        if not tp or not (ROOT / tp).is_file():
+            problems.append(f"{k}: transcript missing ({tp})")
+        else:
+            files.append(ROOT / tp)
+    problems += [f"missing run {k}" for k in sorted(expected - set(seen), key=str)]
+    problems += [f"unexpected run {k}" for k in sorted(set(seen) - expected, key=str)]
+    problems += [f"duplicate run {k} ({n} rows)" for k, n in seen.items() if n > 1]
+    for f in files:
+        text = f.read_text(errors="replace")
+        rel = f.relative_to(ROOT) if f.is_relative_to(ROOT) else f
+        if any(s in text for s in endpoint):
+            problems.append(f"{rel}: contains the endpoint")
+        if HOME_PATH.search(text):
+            problems.append(f"{rel}: contains a home-dir path")
+        if fp and contains_key(text, fp):
+            problems.append(f"{rel}: contains the API key")
+    if fp is None:
+        problems.append(f"no key fingerprint at {FINGERPRINT.relative_to(ROOT)} (written by a real run), "
+                        "so the key check could not run")
+    print(f"{out.name}: {len(rows)} rows, {len(expected)} expected, {len(files) - 1} transcripts checked")
+    return problems
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--tasks", nargs="+", help="task ids (default: every task in tasks/)")
@@ -300,6 +442,7 @@ def main() -> int:
     ap.add_argument("--attempts", type=int, default=3)
     ap.add_argument("--out", type=Path, help="results JSONL (appended to; existing rows are skipped)")
     ap.add_argument("--dry-run", action="store_true", help="no key, no network; print what would run")
+    ap.add_argument("--check", type=Path, metavar="RESULTS", help="verify a results file and its transcripts")
     args = ap.parse_args()
 
     all_tasks = {p.name: p for p in find_tasks(TASKS_DIR)}
@@ -308,10 +451,18 @@ def main() -> int:
     if unknown:
         print(f"unknown task id(s): {', '.join(unknown)}")
         return 2
-    if not args.dry_run and not args.out:
-        ap.error("--out is required (except with --dry-run)")
+    if not args.dry_run and not args.out and not args.check:
+        ap.error("--out is required (except with --dry-run or --check)")
 
     model_cfg, harness_cfg = load_config()
+    if args.check:
+        fp = json.loads(FINGERPRINT.read_text()) if FINGERPRINT.exists() else None
+        problems = check(args.check.resolve(), task_ids, args.harnesses, args.attempts,
+                         endpoint_strings(model_cfg["endpoint"]["base_url"]), fp)
+        for prob in problems:
+            print(f"  - {prob}")
+        print("OK" if not problems else f"FAIL: {len(problems)} problem(s)")
+        return 0 if not problems else 1
     out = args.out.resolve() if args.out else None
     done = load_done(out) if out else set()
     todo = plan_runs(task_ids, args.harnesses, args.attempts, done)
@@ -327,6 +478,7 @@ def main() -> int:
         return 0
 
     key = read_key(model_cfg["endpoint"]["keychain_service"])
+    write_fingerprint(key)
     p = probe(model_cfg, key)
     print(f"endpoint  /v1/models={p['models_status']}  alias {model_cfg['model']['id']!r} "
           f"{'found' if p['alias_ok'] else 'MISSING'}  /v1/messages={p['messages_status']}", flush=True)
@@ -337,12 +489,13 @@ def main() -> int:
     versions = {n: harness_version(harness_cfg[n]) for n in args.harnesses}
     batch = time.strftime("%Y%m%d-%H%M%S")
     out.parent.mkdir(parents=True, exist_ok=True)
+    public_dir = out.parent / "transcripts" / out.stem
     for i, (attempt, task_id, name) in enumerate(todo, 1):
         out_dir = RUNS_DIR / batch / f"{name}-{task_id}-{attempt}"
         print(f"[{time.strftime('%H:%M:%S')}] {i}/{len(todo)} {name} {task_id} attempt {attempt} ...", flush=True)
         row = run_one(name, harness_cfg[name], model_cfg, key, all_tasks[task_id], attempt, out_dir,
-                      versions[name])
-        line, leaked = redact(json.dumps(row), key, endpoint_strings(model_cfg["endpoint"]["base_url"]))
+                      versions[name], public_dir=public_dir)
+        line, leaked = scrub(json.dumps(row), key, endpoint_strings(model_cfg["endpoint"]["base_url"]))
         if leaked:
             print("FAIL: API key found in a results row; stopping.", file=sys.stderr)
             return 1
