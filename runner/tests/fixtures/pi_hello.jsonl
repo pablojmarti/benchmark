@@ -1,0 +1,30 @@
+{"type": "session"}
+{"type": "agent_start"}
+{"type": "turn_start"}
+{"type": "message_start", "message": {"role": "system"}}
+{"type": "message_end", "message": {"role": "system"}}
+{"type": "message_start", "message": {"role": "user"}}
+{"type": "message_end", "message": {"role": "user"}}
+{"type": "message_start", "message": {"role": "assistant", "usage": {"input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0, "totalTokens": 0, "cost": {"input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0, "total": 0}}, "stopReason": "pending"}}
+{"type": "message_end", "message": {"role": "assistant", "usage": {"input": 1576, "output": 67, "cacheRead": 0, "cacheWrite": 0, "reasoning": 21, "totalTokens": 1643, "cost": {"input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0, "total": 0, "totalFromProvider": false}}, "stopReason": "toolUse"}}
+{"type": "tool_execution_start", "toolCallId": "call_a7c1cc79", "toolName": "write"}
+{"type": "tool_execution_end", "toolCallId": "call_a7c1cc79", "toolName": "write", "isError": false}
+{"type": "message_start", "message": {"role": "toolResult", "toolName": "write", "toolCallId": "call_a7c1cc79"}}
+{"type": "message_end", "message": {"role": "toolResult", "toolName": "write", "toolCallId": "call_a7c1cc79"}}
+{"type": "turn_end", "message": {"role": "assistant", "usage": {"input": 1576, "output": 67, "cacheRead": 0, "cacheWrite": 0, "reasoning": 21, "totalTokens": 1643, "cost": {"input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0, "total": 0, "totalFromProvider": false}}, "stopReason": "toolUse"}}
+{"type": "turn_start"}
+{"type": "message_start", "message": {"role": "assistant", "usage": {"input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0, "totalTokens": 0, "cost": {"input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0, "total": 0}}, "stopReason": "pending"}}
+{"type": "message_end", "message": {"role": "assistant", "usage": {"input": 93, "output": 45, "cacheRead": 1571, "cacheWrite": 0, "reasoning": 14, "totalTokens": 1709, "cost": {"input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0, "total": 0, "totalFromProvider": false}}, "stopReason": "toolUse"}}
+{"type": "tool_execution_start", "toolCallId": "call_4233bd6f", "toolName": "bash"}
+{"type": "tool_execution_update", "toolCallId": "call_4233bd6f", "toolName": "bash"}
+{"type": "tool_execution_update", "toolCallId": "call_4233bd6f", "toolName": "bash"}
+{"type": "tool_execution_end", "toolCallId": "call_4233bd6f", "toolName": "bash", "isError": false}
+{"type": "message_start", "message": {"role": "toolResult", "toolName": "bash", "toolCallId": "call_4233bd6f"}}
+{"type": "message_end", "message": {"role": "toolResult", "toolName": "bash", "toolCallId": "call_4233bd6f"}}
+{"type": "turn_end", "message": {"role": "assistant", "usage": {"input": 93, "output": 45, "cacheRead": 1571, "cacheWrite": 0, "reasoning": 14, "totalTokens": 1709, "cost": {"input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0, "total": 0, "totalFromProvider": false}}, "stopReason": "toolUse"}}
+{"type": "turn_start"}
+{"type": "message_start", "message": {"role": "assistant", "usage": {"input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0, "totalTokens": 0, "cost": {"input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0, "total": 0}}, "stopReason": "pending"}}
+{"type": "message_end", "message": {"role": "assistant", "usage": {"input": 70, "output": 29, "cacheRead": 1659, "cacheWrite": 0, "reasoning": 5, "totalTokens": 1758, "cost": {"input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0, "total": 0, "totalFromProvider": false}}, "stopReason": "stop"}}
+{"type": "turn_end", "message": {"role": "assistant", "usage": {"input": 70, "output": 29, "cacheRead": 1659, "cacheWrite": 0, "reasoning": 5, "totalTokens": 1758, "cost": {"input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0, "total": 0, "totalFromProvider": false}}, "stopReason": "stop"}}
+{"type": "agent_end"}
+{"type": "agent_settled", "aborted": false}

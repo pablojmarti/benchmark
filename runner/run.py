@@ -143,6 +143,67 @@ def scrub_tree(root: Path, key: str, endpoint: list[str]) -> bool:
     return found
 
 
+# --- metrics from transcripts -------------------------------------------------------
+#
+# tokens_in  = every input token the model processed, summed over all requests, cached or not
+#              (Pi: input + cacheRead + cacheWrite per assistant message;
+#               Claude Code: input + cache_creation_input + cache_read_input from the final result event)
+# tokens_out = output tokens, thinking included (both harnesses report it that way)
+# tool_calls = tool calls the model made (Pi: tool_execution_start events;
+#              Claude Code: distinct tool_use blocks, subagents included)
+# A value is null when the transcript doesn't contain it. Claude Code reports usage only in its
+# final "result" event, so a Claude run killed at the time limit has null tokens.
+
+def _events(transcript: str) -> list[dict]:
+    out = []
+    for line in transcript.splitlines():
+        try:
+            d = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if isinstance(d, dict):
+            out.append(d)
+    return out
+
+
+def pi_metrics(events: list[dict]) -> dict:
+    usages = [e["message"]["usage"] for e in events
+              if e.get("type") == "message_end" and e.get("message", {}).get("role") == "assistant"
+              and isinstance(e["message"].get("usage"), dict)]
+    tokens_in = tokens_out = None
+    if usages:
+        tokens_in = sum(u.get("input", 0) + u.get("cacheRead", 0) + u.get("cacheWrite", 0) for u in usages)
+        tokens_out = sum(u.get("output", 0) for u in usages)
+    tool_calls = sum(e.get("type") == "tool_execution_start" for e in events) if events else None
+    return {"tokens_in": tokens_in, "tokens_out": tokens_out, "tool_calls": tool_calls}
+
+
+def claude_metrics(events: list[dict]) -> dict:
+    results = [e for e in events if e.get("type") == "result" and isinstance(e.get("usage"), dict)]
+    tokens_in = tokens_out = None
+    if results:
+        u = results[-1]["usage"]
+        tokens_in = (u.get("input_tokens", 0) + u.get("cache_creation_input_tokens", 0)
+                     + u.get("cache_read_input_tokens", 0))
+        tokens_out = u.get("output_tokens", 0)
+    tool_ids = set()
+    for e in events:
+        if e.get("type") == "assistant":
+            for i, c in enumerate(e.get("message", {}).get("content") or []):
+                if isinstance(c, dict) and c.get("type") == "tool_use":
+                    tool_ids.add(c.get("id") or (id(e), i))
+    return {"tokens_in": tokens_in, "tokens_out": tokens_out, "tool_calls": len(tool_ids) if events else None}
+
+
+def parse_metrics(name: str, transcript: str) -> dict:
+    events = _events(transcript)
+    if name == "pi":
+        return pi_metrics(events)
+    if name == "claude":
+        return claude_metrics(events)
+    return {"tokens_in": None, "tokens_out": None, "tool_calls": None}
+
+
 # --- one run --------------------------------------------------------------------------
 
 def run_one(name: str, h: dict, model_cfg: dict, key: str, task_dir: Path, attempt: int,
@@ -199,9 +260,7 @@ def run_one(name: str, h: dict, model_cfg: dict, key: str, task_dir: Path, attem
             "tests_passed": grade.passed,
             "tests_total": grade.total,
             "duration_s": round(duration, 1),
-            "tokens_in": None,     # filled in by subtask 3B (metrics parsing)
-            "tokens_out": None,
-            "tool_calls": None,
+            **parse_metrics(name, (out_dir / "transcript.jsonl").read_text()),
             "status": status,
             "transcript_path": str((out_dir / "transcript.jsonl").relative_to(ROOT))
             if out_dir.is_relative_to(ROOT) else str(out_dir / "transcript.jsonl"),

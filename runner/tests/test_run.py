@@ -178,3 +178,38 @@ def test_resume_skips_done_rows(tmp_path):
     assert ("pi", "a", 1) not in {(h, t, a) for a, t, h in todo}
     assert len(todo) == 7
     assert todo[:3] == [(1, "a", "claude"), (1, "b", "pi"), (1, "b", "claude")]
+
+
+# --- metrics ---------------------------------------------------------------------------
+# Fixtures are real smoke-test transcripts (hello.py), trimmed to the fields the parser reads.
+
+FIXTURES = Path(__file__).resolve().parent / "fixtures"
+
+
+def test_pi_metrics_from_real_transcript():
+    m = run.parse_metrics("pi", (FIXTURES / "pi_hello.jsonl").read_text())
+    # 3 requests: input 1576 / 93+1571 cached / 70+1659 cached; output 67 + 45 + 29
+    assert m == {"tokens_in": 4969, "tokens_out": 141, "tool_calls": 2}
+
+
+def test_claude_metrics_from_real_transcript():
+    m = run.parse_metrics("claude", (FIXTURES / "claude_hello.jsonl").read_text())
+    assert m == {"tokens_in": 4400 + 32605, "tokens_out": 403, "tool_calls": 2}
+
+
+def test_claude_killed_before_result_has_null_tokens():
+    lines = (FIXTURES / "claude_hello.jsonl").read_text().splitlines()[:-1]  # no final result event
+    m = run.parse_metrics("claude", "\n".join(lines) + "\n")
+    assert m == {"tokens_in": None, "tokens_out": None, "tool_calls": 2}
+
+
+def test_pi_cut_off_mid_run_counts_what_finished():
+    lines = (FIXTURES / "pi_hello.jsonl").read_text().splitlines()
+    cut = next(i for i, l in enumerate(lines) if '"turn_start"' in l and i > 3)  # after the first turn
+    m = run.parse_metrics("pi", "\n".join(lines[:cut]) + "\npartial line {")
+    assert m == {"tokens_in": 1576, "tokens_out": 67, "tool_calls": 1}
+
+
+@pytest.mark.parametrize("name", ["pi", "claude", "fake"])
+def test_empty_transcript_is_all_null(name):
+    assert run.parse_metrics(name, "") == {"tokens_in": None, "tokens_out": None, "tool_calls": None}
