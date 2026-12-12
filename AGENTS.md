@@ -66,7 +66,7 @@ tasks/<id>/
   reference/       reference solution (used only to validate the task)
 runner/            the benchmark script
 runs/              per-run workdirs and transcripts (gitignored, large)
-results/           results files (CSV/JSONL), one row per run
+results/           results files (JSONL), one row per run, plus transcripts (gitignored, local only)
 REPORT.md          final charts summary and recommendation
 ```
 
