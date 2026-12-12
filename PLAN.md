@@ -2,7 +2,7 @@
 
 **Goal:** Test how well my local model codes in different harnesses (Pi, Claude Code, etc.), so I can make an informed choice about which harness to use.
 
-**Status:** Approved 2026-12-10. Phase 1 done 2026-12-10 (see `handoff/phase-1.md`). Phase 2 in progress (15 tasks, decided 2026-12-10).
+**Status:** Approved 2026-12-10. Phase 1 done 2026-12-10 (see `handoff/phase-1.md`). Phase 2 done 2026-12-11 (see `handoff/phase-2.md`). Phase 3 done 2026-12-12 (see `handoff/phase-3.md`).
 
 ## Starting point
 
