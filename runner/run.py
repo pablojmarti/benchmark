@@ -15,7 +15,7 @@ Each run:
   3. grades the workdir with the hidden tests (never copied into the workdir)
   4. appends one row to --out
   5. saves a compact transcript to results/transcripts/<out name>/<harness>-<task>-<attempt>.jsonl
-     (public, committed), and the full transcript, stderr, grader output and final workdir under
+     (gitignored, local only), and the full transcript, stderr, grader output and final workdir under
      runs/<batch>/ (scratch, gitignored)
 
 Rows already in --out (same harness, task, attempt) are skipped, so a stopped run can be
@@ -29,9 +29,9 @@ could not start). `passed` is true only if all hidden tests pass AND the run did
 it got, but it never counts as passed.
 
 Nothing the runner saves (results rows, transcripts, stderr, the final workdir) contains the API
-key, the endpoint URL/hostname or a home-dir path: they become <REDACTED>, <ENDPOINT> and
-/Users/<USER>. Raw harness output is written to the temp dir outside the repo and only scrubbed
-copies are kept. The compact public transcript drops streaming deltas (Pi message_update,
+key, the endpoint URL/hostname, a home-dir path or the login name: they become <REDACTED>,
+<ENDPOINT>, /Users/<USER> and <USER>. Raw harness output is written to the temp dir outside the repo and only scrubbed
+copies are kept. The compact transcript drops streaming deltas (Pi message_update,
 Claude Code thinking_tokens) and Pi's repeated copies of messages (message_start, and the
 messages inside turn_end / agent_end); every message, tool call and usage count is still there.
 
@@ -46,6 +46,7 @@ Agents must not trigger the Keychain lookup.
 from __future__ import annotations
 
 import argparse
+import getpass
 import hashlib
 import json
 import os
@@ -70,6 +71,9 @@ KILL_GRACE_S = 10  # SIGTERM first, SIGKILL after this many seconds
 FINGERPRINT = ROOT / "config/key-fingerprint.json"
 STATUSES = ("ok", "timeout", "crash")
 HOME_PATH = re.compile(r"/(Users|home)/(?!<USER>)[^/\s\"'\\<>:]+")
+# The login name also shows up outside paths, e.g. as the owner column of `ls -l`.
+USERNAME = os.environ.get("USER") or getpass.getuser()
+USERNAME_RE = re.compile(r"(?<![A-Za-z0-9_.-])" + re.escape(USERNAME) + r"(?![A-Za-z0-9_-])")
 
 FIELDS = (
     "harness", "model", "task_id", "category", "difficulty", "attempt", "passed",
@@ -142,9 +146,10 @@ def harness_version(h: dict) -> str | None:
 
 
 def scrub(text: str, key: str, endpoint: list[str]) -> tuple[str, bool]:
-    """redact() (key, endpoint) plus home-dir paths. Returns (text, key_found)."""
+    """redact() (key, endpoint) plus home-dir paths and the login name. Returns (text, key_found)."""
     text, found = redact(text, key, endpoint)
-    return HOME_PATH.sub(r"/\1/<USER>", text), found
+    text = HOME_PATH.sub(r"/\1/<USER>", text)
+    return USERNAME_RE.sub("<USER>", text), found
 
 
 def scrub_tree(root: Path, key: str, endpoint: list[str]) -> bool:
@@ -165,6 +170,7 @@ def scrub_tree(root: Path, key: str, endpoint: list[str]) -> bool:
             for s in endpoint:
                 new = new.replace(s.encode(), b"<ENDPOINT>")
             new = re.sub(home, rb"/\1/<USER>", new)
+            new = re.sub(USERNAME_RE.pattern.encode(), b"<USER>", new)
             if new != data:
                 f.write_bytes(new)
             continue
@@ -176,7 +182,7 @@ def scrub_tree(root: Path, key: str, endpoint: list[str]) -> bool:
 
 
 def compact_transcript(name: str, transcript: str) -> str:
-    """Drop streaming noise for the public copy; keep every message, tool call and usage count."""
+    """Drop streaming noise for the results copy; keep every message, tool call and usage count."""
     out = []
     for line in transcript.splitlines():
         try:
@@ -291,7 +297,7 @@ def run_one(name: str, h: dict, model_cfg: dict, key: str, task_dir: Path, attem
             public_dir: Path | None = None) -> dict:
     """Run one harness on one task once and return the results row.
 
-    out_dir gets the full scrubbed output (scratch). If public_dir is given, the compact public
+    out_dir gets the full scrubbed output (scratch). If public_dir is given, the compact
     transcript goes there and transcript_path points to it.
     """
     meta = tomllib.loads((task_dir / "task.toml").read_text())
@@ -427,6 +433,8 @@ def check(out: Path, task_ids: list[str], harnesses: list[str], attempts: int,
             problems.append(f"{rel}: contains the endpoint")
         if HOME_PATH.search(text):
             problems.append(f"{rel}: contains a home-dir path")
+        if USERNAME_RE.search(text):
+            problems.append(f"{rel}: contains the login name")
         if fp and contains_key(text, fp):
             problems.append(f"{rel}: contains the API key")
     if fp is None:

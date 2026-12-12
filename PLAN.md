@@ -41,6 +41,7 @@
 Each phase must leave its work so a new agent, in a fresh session with no chat history, can check it and continue.
 
 - **Deliverable:** files on disk at the paths listed under each phase. Chat messages and `runs/` do not count: `runs/` is scratch space. Anything the next phase needs goes outside it.
+- **`results/` is local only** (gitignored, decided 2026-12-12): results files and transcripts stay on this machine, because transcripts are large and hard to keep free of personal data in a public repo. The runner still redacts them. What gets committed from Phases 3–5 is code, handoffs, `REPORT.md` and the charts in `report/`.
 - **Verify:** one command, listed under each phase, that a fresh agent runs to confirm the phase is done. It exits 0 on success and prints a short summary.
 - **Handoff file:** `handoff/phase-N.md`, written when the phase finishes, using `handoff/TEMPLATE.md`. It never contains secrets.
 - A phase is done only when its "Done when" criterion is met, its verify command passes and its handoff file exists.
@@ -92,7 +93,7 @@ Each phase must leave its work so a new agent, in a fresh session with no chat h
 
 **Done when:** one command produces a results file.
 
-- **Deliverable:** `runner/run.py`; `results/trial.jsonl` (fields in `AGENTS.md` → Results).
+- **Deliverable:** `runner/run.py`; `results/trial.jsonl` (fields in `AGENTS.md` → Results; local only).
 - **Verify:** `uv run runner/run.py --tasks <3 ids> --attempts 1 --out results/trial.jsonl` finishes and writes one row per harness × task.
 - **Handoff must also record:** the exact Phase 4 command, the measured time per run, the expected total time, and which fields come out `null` for which harness.
 
@@ -102,7 +103,7 @@ Each phase must leave its work so a new agent, in a fresh session with no chat h
 
 **Done when:** all 90 runs have a result, including timeouts and crashes.
 
-- **Deliverable:** `results/full.jsonl` (90 rows); `results/full.log` (progress log); transcripts copied to `results/transcripts/` (redacted), because `runs/` is scratch.
+- **Deliverable:** `results/full.jsonl` (90 rows); `results/full.log` (progress log); redacted transcripts in `results/transcripts/full/` (the runner writes them there), because `runs/` is scratch. All local only (gitignored).
 - **Verify:** `uv run runner/run.py --check results/full.jsonl` confirms 90 rows, no missing harness × task × attempt, and no unredacted key.
 - **Handoff must also record:** anomalies seen during the run (endpoint outages, restarts) and whether any runs were redone, and why.
 

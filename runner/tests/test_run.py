@@ -305,3 +305,12 @@ def test_check_without_fingerprint_fails(tmp_path):
     rows = [_row(tmp_path, "pi", "t1", 1), _row(tmp_path, "claude", "t1", 1)]
     problems = run.check(_results(tmp_path, rows), ["t1"], ["pi", "claude"], 1, [], None)
     assert len(problems) == 1 and "fingerprint" in problems[0]
+
+
+def test_login_name_is_scrubbed_and_checked(tmp_path, monkeypatch):
+    monkeypatch.setattr(run, "USERNAME_RE", run.re.compile(r"(?<![A-Za-z0-9_.-])zed(?![A-Za-z0-9_-])"))
+    text, _ = run.scrub("-rw-r--r--@ 1 zed  staff  516 README.md zedonk", "", [])
+    assert text == "-rw-r--r--@ 1 <USER>  staff  516 README.md zedonk"
+    rows = [_row(tmp_path, "pi", "t1", 1, transcript="drwxr-xr-x 1 zed staff\n"), _row(tmp_path, "claude", "t1", 1)]
+    problems = check(tmp_path, rows)
+    assert len(problems) == 1 and "login name" in problems[0]
