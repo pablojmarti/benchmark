@@ -326,6 +326,9 @@ def build_launch(name: str, model_cfg: dict, h: dict, key: str, prompt: str, sta
             "ANTHROPIC_MODEL": model_cfg["model"]["id"],
             "ANTHROPIC_DEFAULT_HAIKU_MODEL": model_cfg["model"]["id"],
             "CLAUDE_CODE_MAX_OUTPUT_TOKENS": str(model_cfg["model"]["max_output_tokens"]),
+            # Claude Code assumes a 1M window for a model id it doesn't recognize; set the real one
+            # so it compacts in time, like Pi (contextWindow in models.json). Checked 2026-12-12.
+            "CLAUDE_CODE_MAX_CONTEXT_TOKENS": str(model_cfg["model"]["context_window"]),
         }
     env[h["key_env"]] = key
     return [h["binary"], *fill(h["args"], values)], env
