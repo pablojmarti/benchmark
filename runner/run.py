@@ -40,7 +40,9 @@ Claude Code thinking_tokens) and Pi's repeated copies of messages (message_start
 messages inside turn_end / agent_end); every message, tool call and usage count is still there.
 
 --check also prints warnings (they don't fail the check) for runs whose transcript writes or
-edits a file outside the workdir, or mentions this repo's path. Read the transcript to decide.
+edits a file outside the workdir, uses a /tmp file it didn't create first (it could be one an
+earlier run left behind; also fires when the program under test creates the file), or mentions
+this repo's path. Read the transcript to decide.
 
 --check needs no key: the runner stores a fingerprint of the key (length + SHA-256, never the
 key) in config/key-fingerprint.json (gitignored), and --check looks for any substring with
@@ -500,14 +502,45 @@ def tool_calls(name: str, events: list[dict]) -> list[tuple[str, dict]]:
     return calls
 
 
+TMP_PATH = re.compile(r"(?<![\w.-])(?:/private)?/tmp/[\w.+-][^\s'\"`;|&<>)(]*")
+# A shell command creates a path if it is the target of one of these (heuristic).
+CREATES = r"(?:>>?\s*|\btee\s+(?:-a\s+)?|\bmkdir\s+(?:-p\s+)?|\btouch\s+|\b(?:cp|mv)\s+(?:-\w+\s+)*\S+\s+|-o\s*)"
+
+
+def _under(path: str, roots) -> bool:
+    return any(path == r or path.startswith(r.rstrip("/") + "/") for r in roots)
+
+
 def audit_transcript(name: str, transcript: str, workdirs: list[str], repo: list[str]) -> list[str]:
-    """Warnings: writes/edits to absolute paths outside the workdir, and any mention of the repo path."""
+    """Warnings for a human to read:
+    - writes/edits to absolute paths outside the workdir
+    - /tmp paths the run used before creating them (could be a file an earlier run left behind)
+    - any mention of the repo path
+    """
     warnings = []
+    norm = lambda p: p.removeprefix("/private")
+    skip = [norm(w) for w in workdirs] + [f"/tmp/claude-{os.getuid()}"]  # Claude Code's own task output
+    created: list[str] = []
     for tool, args in tool_calls(name, _events(transcript)):
         path = args.get("path") or args.get("file_path") or args.get("notebook_path")
-        if (tool.lower() in WRITE_TOOLS and isinstance(path, str) and path.startswith("/")
-                and not any(path == w or path.startswith(w + "/") for w in workdirs)):
+        is_write = tool.lower() in WRITE_TOOLS and isinstance(path, str)
+        if is_write and path.startswith("/") and not _under(path, workdirs):
             warnings.append(f"{tool} outside the workdir: {path}")
+        if is_write:
+            created.append(norm(path))
+            continue
+        cmd = args.get("command") if isinstance(args.get("command"), str) else ""
+        refs = [path] if isinstance(path, str) else []
+        refs += TMP_PATH.findall(cmd)
+        for ref in refs:
+            ref = norm(ref.rstrip("/.,:"))
+            if not ref.startswith("/tmp/") or _under(ref, skip) or _under(ref, created):
+                continue
+            if cmd and re.search(CREATES + r"(?:/private)?" + re.escape(ref), cmd):
+                created.append(ref)
+            else:
+                warnings.append(f"used /tmp file it didn't create: {ref}")
+                created.append(ref)  # warn once per path
     if any(r in transcript for r in repo):
         warnings.append("mentions the benchmark repo path")
     return warnings

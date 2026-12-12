@@ -401,3 +401,20 @@ def test_audit_reads_results_file(tmp_path, monkeypatch):
     out = tmp_path / "r.jsonl"
     out.write_text(json.dumps({"harness": "pi", "task_id": "t1", "attempt": 2, "transcript_path": "t.jsonl"}) + "\n")
     assert run.audit(out) == ["pi t1 attempt 2: write outside the workdir: /tmp/elsewhere/a.py"]
+
+
+def test_audit_flags_tmp_files_used_before_created():
+    t = "\n".join([
+        _pi_call("bash", command="printf 'a,b\\n1,2\\n' > /tmp/t.csv && python3 x.py /tmp/t.csv"),
+        _pi_call("bash", command="cd /tmp && mkdir -p /tmp/verify && cp /private/tmp/hrun/project/s.py /tmp/verify/s.py"),
+        _pi_call("read", path="/tmp/verify/s.py"),
+        _pi_call("write", path="/tmp/scratch.py"),
+        _pi_call("bash", command="python3 /tmp/scratch.py"),
+        _pi_call("read", path="/tmp/old_from_last_run.py"),
+        _pi_call("bash", command="ls /private/tmp/leftover/ && cat /private/tmp/leftover/x"),
+    ])
+    assert run.audit_transcript("pi", t, WORK, REPO) == [
+        "write outside the workdir: /tmp/scratch.py",
+        "used /tmp file it didn't create: /tmp/old_from_last_run.py",
+        "used /tmp file it didn't create: /tmp/leftover",
+    ]
