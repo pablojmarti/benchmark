@@ -105,6 +105,7 @@ The reasoning for each is in `NOTES.local.md`, entries dated 2026-12-11 and 2026
 - **`results/` is local only** (gitignored). Only code, handoffs, `REPORT.md` and `report/` charts get committed. `PLAN.md` and `AGENTS.md` are updated.
 - **Context window:** Claude Code assumed a 1M-token window for our unrecognized model id. It now gets `CLAUDE_CODE_MAX_CONTEXT_TOKENS` = `context_window` from `config/model.toml` (128000), the same value Pi gets. Checked against a local fake API server.
 - **Claude Code auto-update stays on.** The user updates by hand and pauses updates during Phase 4. `harness_version` records the version per run.
+- **No sandbox, and Claude Code keeps `--dangerously-skip-permissions`** (set in Phase 1, confirmed by the user on 2026-12-12). `claude -p` would otherwise block tool calls with no one to approve them. Stock Pi has no permission system, so this gives both harnesses the same freedom. Accepted risk: both run as the user, unsandboxed.
 - **Tasks stay as they are for Phase 4,** even though the trial was 6/6. Harder tasks only afterwards, if needed (user).
 
 ## Known issues and open questions
