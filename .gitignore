@@ -10,3 +10,7 @@ __pycache__/
 config/local.toml
 *.pem
 NOTES.local.md
+config/key-fingerprint.json
+
+# results and transcripts are local only (decided 2026-12-12)
+results/

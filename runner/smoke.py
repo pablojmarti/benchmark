@@ -85,7 +85,7 @@ def start_capture_proxy(upstream: str, log_path: Path, key: str) -> ThreadingHTT
                     entry["fields"] = {k: v for k, v in data.items() if k not in CAPTURE_SKIP}
                     entry["n_messages"] = len(data.get("messages") or [])
                     entry["n_tools"] = len(data.get("tools") or [])
-            line, leaked = redact(json.dumps(entry, sort_keys=True), key)
+            line, leaked = redact(json.dumps(entry, sort_keys=True), key, endpoint_strings(upstream))
             if leaked:
                 print("WARNING: API key found in a request body; redacted in the capture.", file=sys.stderr)
             with lock, log_path.open("a") as f:
@@ -181,10 +181,24 @@ def read_key(service: str) -> str:
     return out.stdout.strip()
 
 
-def redact(text: str, key: str) -> tuple[str, bool]:
-    if key and key in text:
-        return text.replace(key, "<REDACTED>"), True
-    return text, False
+def endpoint_strings(base_url: str) -> list[str]:
+    """The endpoint URL and its hostname: both kept out of anything saved in the (public) repo."""
+    base = base_url.rstrip("/")
+    host = urllib.parse.urlsplit(base).hostname or ""
+    return [s for s in (base, host) if s]
+
+
+def redact(text: str, key: str, endpoint: list[str] = ()) -> tuple[str, bool]:
+    """Replace the key with <REDACTED> and the endpoint strings with <ENDPOINT>.
+
+    Returns (text, key_found). Endpoint strings are replaced silently.
+    """
+    found = bool(key) and key in text
+    if found:
+        text = text.replace(key, "<REDACTED>")
+    for s in endpoint:
+        text = text.replace(s, "<ENDPOINT>")
+    return text, found
 
 
 def base_env() -> dict[str, str]:
@@ -289,6 +303,37 @@ def pi_models_json(model_cfg: dict, pi_cfg: dict, base_url: str) -> dict:
     }
 
 
+def build_launch(name: str, model_cfg: dict, h: dict, key: str, prompt: str, state_dir: Path,
+                 base_url: str) -> tuple[list[str], dict[str, str]]:
+    """Return (cmd, env) for one harness run. Shared by smoke.py and run.py.
+
+    state_dir must be a fresh, empty dir: Pi's --agent-dir (gets models.json) or
+    Claude Code's CLAUDE_CONFIG_DIR. The key goes only into the returned env.
+    """
+    env = base_env() | dict(h.get("env", {}))
+    values = {
+        "prompt": prompt,
+        "model": model_cfg["model"]["id"],
+        "agent_dir": str(state_dir),
+        "effort": model_cfg["thinking"]["effort"],
+    }
+    if name == "pi":
+        (state_dir / "models.json").write_text(json.dumps(pi_models_json(model_cfg, h, base_url), indent=2))
+    elif name == "claude":
+        env |= {
+            "CLAUDE_CONFIG_DIR": str(state_dir),
+            "ANTHROPIC_BASE_URL": base_url,
+            "ANTHROPIC_MODEL": model_cfg["model"]["id"],
+            "ANTHROPIC_DEFAULT_HAIKU_MODEL": model_cfg["model"]["id"],
+            "CLAUDE_CODE_MAX_OUTPUT_TOKENS": str(model_cfg["model"]["max_output_tokens"]),
+            # Claude Code assumes a 1M window for a model id it doesn't recognize; set the real one
+            # so it compacts in time, like Pi (contextWindow in models.json). Checked 2026-12-12.
+            "CLAUDE_CODE_MAX_CONTEXT_TOKENS": str(model_cfg["model"]["context_window"]),
+        }
+    env[h["key_env"]] = key
+    return [h["binary"], *fill(h["args"], values)], env
+
+
 def run_harness(name: str, model_cfg: dict, h: dict, key: str, out_dir: Path, dry: bool,
                 capture: bool = False) -> tuple[bool, str]:
     # Workdir lives outside the repo so neither harness discovers this repo's AGENTS.md/CLAUDE.md.
@@ -297,31 +342,12 @@ def run_harness(name: str, model_cfg: dict, h: dict, key: str, out_dir: Path, dr
     workdir.mkdir()
     state_dir.mkdir()
 
-    env = base_env() | dict(h.get("env", {}))
-    values = {
-        "prompt": PROMPT,
-        "model": model_cfg["model"]["id"],
-        "agent_dir": str(state_dir),
-        "effort": model_cfg["thinking"]["effort"],
-    }
     base_url = model_cfg["endpoint"]["base_url"].rstrip("/")
     proxy = None
     if capture and not dry:
         proxy = start_capture_proxy(base_url, out_dir / f"{name}.capture.jsonl", key)
         base_url = f"http://127.0.0.1:{proxy.server_address[1]}"
-    if name == "pi":
-        (state_dir / "models.json").write_text(json.dumps(pi_models_json(model_cfg, h, base_url), indent=2))
-        env[h["key_env"]] = key
-    else:
-        env |= {
-            "CLAUDE_CONFIG_DIR": str(state_dir),
-            "ANTHROPIC_BASE_URL": base_url,
-            "ANTHROPIC_MODEL": model_cfg["model"]["id"],
-            "ANTHROPIC_DEFAULT_HAIKU_MODEL": model_cfg["model"]["id"],
-            "CLAUDE_CODE_MAX_OUTPUT_TOKENS": str(model_cfg["model"]["max_output_tokens"]),
-            h["key_env"]: key,
-        }
-    cmd = [h["binary"], *fill(h["args"], values)]
+    cmd, env = build_launch(name, model_cfg, h, key, PROMPT, state_dir, base_url)
 
     try:
         if dry:
@@ -337,8 +363,9 @@ def run_harness(name: str, model_cfg: dict, h: dict, key: str, out_dir: Path, dr
                 return False, f"agent dir not clean before run: {extra}"
 
         out, err, code, dur = run_child(cmd, env, workdir)
-        out, leaked_out = redact(out, key)
-        err, leaked_err = redact(err, key)
+        hide = endpoint_strings(model_cfg["endpoint"]["base_url"])
+        out, leaked_out = redact(out, key, hide)
+        err, leaked_err = redact(err, key, hide)
         (out_dir / f"{name}.stdout.jsonl").write_text(out)
         (out_dir / f"{name}.stderr.txt").write_text(err)
         if leaked_out or leaked_err:

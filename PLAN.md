@@ -2,7 +2,7 @@
 
 **Goal:** Test how well my local model codes in different harnesses (Pi, Claude Code, etc.), so I can make an informed choice about which harness to use.
 
-**Status:** Approved 2026-12-10. Phase 1 done 2026-12-10 (see `handoff/phase-1.md`). Phase 2 in progress (15 tasks, decided 2026-12-10).
+**Status:** Approved 2026-12-10. Phase 1 done 2026-12-10 (see `handoff/phase-1.md`). Phase 2 done 2026-12-11 (see `handoff/phase-2.md`). Phase 3 done 2026-12-12 (see `handoff/phase-3.md`).
 
 ## Starting point
 
@@ -23,7 +23,7 @@
   - Do not rely on env vars from my shell (`PI_OFFLINE`, `PI_TELEMETRY`, …). The runner sets the env each harness gets.
   - Record the Pi version in the results.
 - **Claude Code talks to the local model through its own env vars**, not through `~/.claude`:
-  - `CLAUDE_CONFIG_DIR` set to a fresh, empty temp dir per run (decided 2026-12-10; mirrors Pi's `--agent-dir`). Not `~/.claude-local`, which may hold personal setup. `ANTHROPIC_BASE_URL`, `ANTHROPIC_AUTH_TOKEN`, `ANTHROPIC_MODEL` and `ANTHROPIC_DEFAULT_HAIKU_MODEL` (both set to the locked model from `config/model.toml`), plus the telemetry/traffic switches (`DISABLE_TELEMETRY=1`, `DISABLE_ERROR_REPORTING=1`, `DISABLE_FEEDBACK_COMMAND=1`, `CLAUDE_CODE_DISABLE_FEEDBACK_SURVEY=1`, `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`, `CLAUDE_CODE_DISABLE_OFFICIAL_MARKETPLACE_AUTOINSTALL=1`).
+  - `CLAUDE_CONFIG_DIR` set to a fresh, empty temp dir per run (decided 2026-12-10; mirrors Pi's `--agent-dir`). Not `~/.claude-local`, which may hold personal setup. `ANTHROPIC_BASE_URL`, `ANTHROPIC_AUTH_TOKEN`, `ANTHROPIC_MODEL` and `ANTHROPIC_DEFAULT_HAIKU_MODEL` (both set to the locked model from `config/model.toml`), `CLAUDE_CODE_MAX_CONTEXT_TOKENS` (the `context_window` from `config/model.toml`; without it Claude Code assumes 1M tokens for an unrecognized model id, decided 2026-12-12), plus the telemetry/traffic switches (`DISABLE_TELEMETRY=1`, `DISABLE_ERROR_REPORTING=1`, `DISABLE_FEEDBACK_COMMAND=1`, `CLAUDE_CODE_DISABLE_FEEDBACK_SURVEY=1`, `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`, `CLAUDE_CODE_DISABLE_OFFICIAL_MARKETPLACE_AUTOINSTALL=1`).
 - **Sampling is locked on the server** (decided 2026-12-10). Claude Code cannot set temperature, so neither harness sets it. Both request the server alias `Qwen3.6-35B-A3B-4bit:bench`, which forces the values in `config/model.toml` (temperature, top_p, top_k, max tokens, thinking on).
 - **Thinking on, effort `high`** for every run (decided 2026-12-10, from captured requests). Pi gets `--thinking high`, Claude Code gets `--effort high`. Max output tokens is 32768 for both (Pi `maxTokens`, Claude Code `CLAUDE_CODE_MAX_OUTPUT_TOKENS`). Neither harness sends temperature/top_p/top_k, so the `:bench` profile sets them.
 - **Pi uses `openai-completions`** (how I run it day to day). Claude Code uses the Anthropic Messages API.
@@ -41,6 +41,7 @@
 Each phase must leave its work so a new agent, in a fresh session with no chat history, can check it and continue.
 
 - **Deliverable:** files on disk at the paths listed under each phase. Chat messages and `runs/` do not count: `runs/` is scratch space. Anything the next phase needs goes outside it.
+- **`results/` is local only** (gitignored, decided 2026-12-12): results files and transcripts stay on this machine, because transcripts are large and hard to keep free of personal data in a public repo. The runner still redacts them. What gets committed from Phases 3–5 is code, handoffs, `REPORT.md` and the charts in `report/`.
 - **Verify:** one command, listed under each phase, that a fresh agent runs to confirm the phase is done. It exits 0 on success and prints a short summary.
 - **Handoff file:** `handoff/phase-N.md`, written when the phase finishes, using `handoff/TEMPLATE.md`. It never contains secrets.
 - A phase is done only when its "Done when" criterion is met, its verify command passes and its handoff file exists.
@@ -92,7 +93,7 @@ Each phase must leave its work so a new agent, in a fresh session with no chat h
 
 **Done when:** one command produces a results file.
 
-- **Deliverable:** `runner/run.py`; `results/trial.jsonl` (fields in `AGENTS.md` → Results).
+- **Deliverable:** `runner/run.py`; `results/trial.jsonl` (fields in `AGENTS.md` → Results; local only).
 - **Verify:** `uv run runner/run.py --tasks <3 ids> --attempts 1 --out results/trial.jsonl` finishes and writes one row per harness × task.
 - **Handoff must also record:** the exact Phase 4 command, the measured time per run, the expected total time, and which fields come out `null` for which harness.
 
@@ -102,7 +103,7 @@ Each phase must leave its work so a new agent, in a fresh session with no chat h
 
 **Done when:** all 90 runs have a result, including timeouts and crashes.
 
-- **Deliverable:** `results/full.jsonl` (90 rows); `results/full.log` (progress log); transcripts copied to `results/transcripts/` (redacted), because `runs/` is scratch.
+- **Deliverable:** `results/full.jsonl` (90 rows); `results/full.log` (progress log); redacted transcripts in `results/transcripts/full/` (the runner writes them there), because `runs/` is scratch. All local only (gitignored).
 - **Verify:** `uv run runner/run.py --check results/full.jsonl` confirms 90 rows, no missing harness × task × attempt, and no unredacted key.
 - **Handoff must also record:** anomalies seen during the run (endpoint outages, restarts) and whether any runs were redone, and why.
 
