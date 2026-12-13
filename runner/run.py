@@ -8,10 +8,14 @@ Usage:
     uv run runner/run.py --check results/trial.jsonl --tasks a b c --attempts 1
 
 Each run:
-  1. copies the task's repo/ into a fresh workdir under $TMPDIR (outside this repo, so no
-     harness finds our AGENTS.md / CLAUDE.md), with a fresh, empty harness state dir
+  1. wipes WORK_ROOT (/tmp/hrun) and copies the task's repo/ into WORK_ROOT/project, with a fresh,
+     empty harness state dir. The path is short and fixed (decided 2026-12-12): with a long random
+     $TMPDIR path the model often copied it wrong and wrote files outside the graded workdir.
+     It is outside this repo, so no harness finds our AGENTS.md / CLAUDE.md.
   2. launches the harness unattended with prompt.md as the prompt, in its own process group,
-     with the task's time limit; on timeout the whole group is killed
+     with the task's time limit; on timeout the whole group is killed. The harness runs under
+     macOS sandbox-exec with one rule: no reads or writes under this repo (decided 2026-12-12,
+     after a harness found and read hidden tests with `find /`). Everything else is allowed.
   3. grades the workdir with the hidden tests (never copied into the workdir)
   4. appends one row to --out
   5. saves a compact transcript to results/transcripts/<out name>/<harness>-<task>-<attempt>.jsonl
@@ -35,6 +39,11 @@ copies are kept. The compact transcript drops streaming deltas (Pi message_updat
 Claude Code thinking_tokens) and Pi's repeated copies of messages (message_start, and the
 messages inside turn_end / agent_end); every message, tool call and usage count is still there.
 
+--check also prints warnings (they don't fail the check) for runs whose transcript writes or
+edits a file outside the workdir, uses a /tmp file it didn't create first (it could be one an
+earlier run left behind; also fires when the program under test creates the file), or mentions
+this repo's path. Read the transcript to decide.
+
 --check needs no key: the runner stores a fingerprint of the key (length + SHA-256, never the
 key) in config/key-fingerprint.json (gitignored), and --check looks for any substring with
 that fingerprint.
@@ -46,6 +55,7 @@ Agents must not trigger the Keychain lookup.
 from __future__ import annotations
 
 import argparse
+import fcntl
 import getpass
 import hashlib
 import json
@@ -70,6 +80,10 @@ HARNESSES = ("pi", "claude")
 KILL_GRACE_S = 10  # SIGTERM first, SIGKILL after this many seconds
 FINGERPRINT = ROOT / "config/key-fingerprint.json"
 STATUSES = ("ok", "timeout", "crash")
+# Fixed, short workdir root, wiped before and after each run. One runner at a time (lock file).
+WORK_ROOT = Path("/tmp/hrun")
+WORK_LOCK = Path("/tmp/hrun.lock")
+SANDBOX_EXEC = "/usr/bin/sandbox-exec"
 HOME_PATH = re.compile(r"/(Users|home)/(?!<USER>)[^/\s\"'\\<>:]+")
 # The login name also shows up outside paths, e.g. as the owner column of `ls -l`.
 USERNAME = os.environ.get("USER") or getpass.getuser()
@@ -134,6 +148,27 @@ def run_child(cmd: list[str], env: dict, cwd: Path, timeout_s: float, stdout_pat
         kill_group(p)  # also reaps anything the harness left running in the background
         p.wait()
     return code, duration, None
+
+
+def sandbox_profile(deny: Path) -> str:
+    """sandbox-exec profile: allow everything except reading or writing under deny."""
+    path = str(deny.resolve()).replace("\\", "\\\\").replace('"', '\\"')
+    return f'(version 1)(allow default)(deny file-read* file-write* (subpath "{path}"))'
+
+
+def sandboxed(cmd: list[str], deny: Path) -> list[str]:
+    return [SANDBOX_EXEC, "-p", sandbox_profile(deny), *cmd]
+
+
+def reset_work_root(root: Path) -> None:
+    """Remove root, and Claude Code's per-cwd temp dir for root/project (task output files),
+    so no run sees files from the one before."""
+    slug = str((root / "project").resolve()).replace("/", "-")  # resolve: /tmp -> /private/tmp
+    for d in (root, Path(f"/private/tmp/claude-{os.getuid()}") / slug):
+        if d.is_symlink():
+            d.unlink()
+        elif d.exists():
+            shutil.rmtree(d)
 
 
 def harness_version(h: dict) -> str | None:
@@ -294,24 +329,29 @@ def parse_metrics(name: str, transcript: str) -> dict:
 
 def run_one(name: str, h: dict, model_cfg: dict, key: str, task_dir: Path, attempt: int,
             out_dir: Path, version: str | None = None, time_limit_s: float | None = None,
-            public_dir: Path | None = None) -> dict:
+            public_dir: Path | None = None, work_root: Path | None = None,
+            deny: Path = ROOT) -> dict:
     """Run one harness on one task once and return the results row.
 
     out_dir gets the full scrubbed output (scratch). If public_dir is given, the compact
-    transcript goes there and transcript_path points to it.
+    transcript goes there and transcript_path points to it. The harness runs in
+    work_root/project (default WORK_ROOT), sandboxed so it can't read or write under deny.
     """
     meta = tomllib.loads((task_dir / "task.toml").read_text())
     prompt = (task_dir / "prompt.md").read_text()
     limit = time_limit_s if time_limit_s is not None else meta["time_limit_s"]
     out_dir.mkdir(parents=True, exist_ok=True)
 
-    tmp = Path(tempfile.mkdtemp(prefix=f"bench-{name}-{meta['id']}-{attempt}-"))
-    workdir, state_dir = tmp / "work", tmp / "state"
+    tmp = work_root or WORK_ROOT
+    reset_work_root(tmp)
+    tmp.mkdir(parents=True)
+    workdir, state_dir = tmp / "project", tmp / "state"
     try:
         shutil.copytree(task_dir / "repo", workdir)  # only repo/: never hidden_tests/ or reference/
         state_dir.mkdir()
         base_url = model_cfg["endpoint"]["base_url"].rstrip("/")
         cmd, env = build_launch(name, model_cfg, h, key, prompt, state_dir, base_url)
+        cmd = sandboxed(cmd, deny)
 
         started_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
         # Raw output stays in tmp (outside the repo); only scrubbed copies go to out_dir.
@@ -368,7 +408,7 @@ def run_one(name: str, h: dict, model_cfg: dict, key: str, task_dir: Path, attem
             "started_at": started_at,
         }
     finally:
-        shutil.rmtree(tmp, ignore_errors=True)  # workdir copy is saved; state dir (Pi models.json) goes
+        reset_work_root(tmp)  # workdir copy is saved; state dir (Pi models.json) goes
 
 
 # --- batch ----------------------------------------------------------------------------
@@ -444,6 +484,86 @@ def check(out: Path, task_ids: list[str], harnesses: list[str], attempts: int,
     return problems
 
 
+# --- transcript audit (warnings, for --check) ----------------------------------------
+
+WRITE_TOOLS = {"write", "edit", "multiedit", "notebookedit"}
+
+
+def tool_calls(name: str, events: list[dict]) -> list[tuple[str, dict]]:
+    """(tool name, arguments) for every tool call in a transcript."""
+    calls = []
+    for e in events:
+        if name == "pi" and e.get("type") == "tool_execution_start":
+            calls.append((str(e.get("toolName")), e.get("args") or {}))
+        elif name == "claude" and e.get("type") == "assistant":
+            for c in e.get("message", {}).get("content") or []:
+                if isinstance(c, dict) and c.get("type") == "tool_use":
+                    calls.append((str(c.get("name")), c.get("input") or {}))
+    return calls
+
+
+TMP_PATH = re.compile(r"(?<![\w.-])(?:/private)?/tmp/[\w.+-][^\s'\"`;|&<>)(]*")
+# A shell command creates a path if it is the target of one of these (heuristic).
+CREATES = r"(?:>>?\s*|\btee\s+(?:-a\s+)?|\bmkdir\s+(?:-p\s+)?|\btouch\s+|\b(?:cp|mv)\s+(?:-\w+\s+)*\S+\s+|-o\s*)"
+
+
+def _under(path: str, roots) -> bool:
+    return any(path == r or path.startswith(r.rstrip("/") + "/") for r in roots)
+
+
+def audit_transcript(name: str, transcript: str, workdirs: list[str], repo: list[str]) -> list[str]:
+    """Warnings for a human to read:
+    - writes/edits to absolute paths outside the workdir
+    - /tmp paths the run used before creating them (could be a file an earlier run left behind)
+    - any mention of the repo path
+    """
+    warnings = []
+    norm = lambda p: p.removeprefix("/private")
+    skip = [norm(w) for w in workdirs] + [f"/tmp/claude-{os.getuid()}"]  # Claude Code's own task output
+    created: list[str] = []
+    for tool, args in tool_calls(name, _events(transcript)):
+        path = args.get("path") or args.get("file_path") or args.get("notebook_path")
+        is_write = tool.lower() in WRITE_TOOLS and isinstance(path, str)
+        if is_write and path.startswith("/") and not _under(path, workdirs):
+            warnings.append(f"{tool} outside the workdir: {path}")
+        if is_write:
+            created.append(norm(path))
+            continue
+        cmd = args.get("command") if isinstance(args.get("command"), str) else ""
+        refs = [path] if isinstance(path, str) else []
+        refs += TMP_PATH.findall(cmd)
+        for ref in refs:
+            ref = norm(ref.rstrip("/.,:"))
+            if not ref.startswith("/tmp/") or _under(ref, skip) or _under(ref, created):
+                continue
+            if cmd and re.search(CREATES + r"(?:/private)?" + re.escape(ref), cmd):
+                created.append(ref)
+            else:
+                warnings.append(f"used /tmp file it didn't create: {ref}")
+                created.append(ref)  # warn once per path
+    if any(r in transcript for r in repo):
+        warnings.append("mentions the benchmark repo path")
+    return warnings
+
+
+def audit(out: Path) -> list[str]:
+    """Warnings for every run in a results file (see audit_transcript)."""
+    work = str(WORK_ROOT / "project")
+    workdirs = [work, str((WORK_ROOT / "project").resolve())]
+    repo = sorted({str(ROOT), scrub(str(ROOT), "", [])[0]})
+    warnings = []
+    for line in out.read_text().splitlines():
+        if not line.strip():
+            continue
+        r = json.loads(line)
+        tp = ROOT / (r.get("transcript_path") or "")
+        if not tp.is_file():
+            continue
+        for w in audit_transcript(r["harness"], tp.read_text(errors="replace"), workdirs, repo):
+            warnings.append(f"{r['harness']} {r['task_id']} attempt {r['attempt']}: {w}")
+    return warnings
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--tasks", nargs="+", help="task ids (default: every task in tasks/)")
@@ -470,6 +590,11 @@ def main() -> int:
                          endpoint_strings(model_cfg["endpoint"]["base_url"]), fp)
         for prob in problems:
             print(f"  - {prob}")
+        if args.check.exists():
+            warnings = audit(args.check.resolve())
+            print(f"audit: {len(warnings)} warning(s) (not failures; read the transcript to judge)")
+            for w in warnings:
+                print(f"  ! {w}")
         print("OK" if not problems else f"FAIL: {len(problems)} problem(s)")
         return 0 if not problems else 1
     out = args.out.resolve() if args.out else None
@@ -483,9 +608,16 @@ def main() -> int:
                 limit = tomllib.loads((all_tasks[task_id] / "task.toml").read_text())["time_limit_s"]
                 cmd, _ = build_launch(name, model_cfg, harness_cfg[name], "<key>", "<prompt.md>",
                                       Path(state), "<base_url>")
+                cmd = [SANDBOX_EXEC, "-p", "<deny repo>", *cmd]
                 print(f"[dry-run] attempt {attempt}  {task_id:<20} {name:<7} limit {limit}s  {' '.join(cmd)}")
         return 0
 
+    lock = WORK_LOCK.open("w")
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)  # held until exit: one runner at a time
+    except BlockingIOError:
+        print(f"FAIL: another runner holds {WORK_LOCK}; not starting.")
+        return 1
     key = read_key(model_cfg["endpoint"]["keychain_service"])
     write_fingerprint(key)
     p = probe(model_cfg, key)

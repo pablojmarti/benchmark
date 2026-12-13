@@ -59,6 +59,16 @@ if mode == "fix":
     Path("calc.py").write_text({FIXED!r})
 elif mode == "crash":
     sys.exit(3)
+elif mode == "peek":  # try to read each path in argv[3:]; record what worked
+    got = {{}}
+    for p in sys.argv[3:]:
+        try:
+            got[p] = Path(p).read_text()
+        except OSError as e:
+            got[p] = type(e).__name__
+    Path("peek.json").write_text(json.dumps(got))
+elif mode == "stale":  # what is lying around in the workdir root from an earlier run?
+    Path("stale.json").write_text(json.dumps(sorted(p.name for p in Path("..").iterdir())))
 elif mode == "hang":
     Path("calc.py").write_text({FIXED!r})  # correct code, but the run never finishes
     # a grandchild that would write a marker later, unless the process group is killed
@@ -97,7 +107,12 @@ def fake(tmp_path: Path, mode: str, *extra: str) -> dict:
 
 
 def go(tmp_path, task, h, **kw) -> tuple[dict, Path]:
+    """run_one with the workdir under tmp_path and the sandbox denying the tasks/ dir.
+
+    (The real deny path, the repo, holds the venv's python, which the fake harness runs on.)
+    """
     out_dir = tmp_path / "out"
+    kw = {"work_root": tmp_path / "hrun", "deny": task.parent} | kw
     row = run.run_one("fake", h, MODEL_CFG, FAKE_KEY, task, 1, out_dir, version="fake 1.0", **kw)
     return row, out_dir
 
@@ -133,8 +148,33 @@ def test_nonzero_exit_is_crash(tmp_path, task):
 def test_missing_binary_is_crash(tmp_path, task):
     h = fake(tmp_path, "noop") | {"binary": str(tmp_path / "no-such-harness")}
     row, out_dir = go(tmp_path, task, h)
-    assert row["status"] == "crash" and row["exit_code"] is None
+    assert row["status"] == "crash" and row["exit_code"] not in (None, 0)  # sandbox-exec can't exec it
+    assert "no-such-harness" in (out_dir / "stderr.txt").read_text()
+
+
+def test_missing_sandbox_exec_is_crash(tmp_path, task, monkeypatch):
+    monkeypatch.setattr(run, "SANDBOX_EXEC", str(tmp_path / "no-sandbox-exec"))
+    row, out_dir = go(tmp_path, task, fake(tmp_path, "fix"))
+    assert row["status"] == "crash" and row["exit_code"] is None and row["passed"] is False
     assert "FileNotFoundError" in (out_dir / "stderr.txt").read_text()
+
+
+def test_sandbox_blocks_the_denied_dir_only(tmp_path, task):
+    hidden = task / "hidden_tests" / "test_calc.py"
+    outside = tmp_path / "outside.txt"
+    outside.write_text("ok")
+    _, out_dir = go(tmp_path, task, fake(tmp_path, "peek", str(hidden), str(task / "reference" / "calc.py"),
+                                         str(outside)))
+    got = json.loads((out_dir / "workdir" / "peek.json").read_text())
+    assert got[str(hidden)] == "PermissionError"
+    assert got[str(task / "reference" / "calc.py")] == "PermissionError"
+    assert got[str(outside)] == "ok"
+
+
+def test_sandbox_profile_denies_resolved_path():
+    prof = run.sandbox_profile(Path("/tmp/x"))
+    assert prof == '(version 1)(allow default)(deny file-read* file-write* (subpath "/private/tmp/x"))'
+    assert run.sandboxed(["pi", "-p"], Path("/tmp/x"))[0] == run.SANDBOX_EXEC
 
 
 def test_timeout_kills_process_group(tmp_path, task, monkeypatch):
@@ -163,13 +203,19 @@ def test_key_and_endpoint_never_saved(tmp_path, task):
     assert not list(out_dir.rglob("*.raw"))
 
 
-def test_workdir_is_outside_repo_and_cleaned_up(tmp_path, task, monkeypatch):
-    made = []
-    real = run.tempfile.mkdtemp
-    monkeypatch.setattr(run.tempfile, "mkdtemp", lambda *a, **kw: made.append(real(*a, **kw)) or made[-1])
-    go(tmp_path, task, fake(tmp_path, "noop"))
-    assert made and not Path(made[0]).resolve().is_relative_to(run.ROOT)
-    assert not Path(made[0]).exists()
+def test_default_workdir_is_short_fixed_and_outside_repo():
+    assert run.WORK_ROOT == Path("/tmp/hrun")
+    assert not run.WORK_ROOT.resolve().is_relative_to(run.ROOT)
+
+
+def test_workdir_is_fixed_wiped_before_and_cleaned_up(tmp_path, task):
+    root = tmp_path / "hrun"
+    (root / "project").mkdir(parents=True)
+    (root / "leftover.py").write_text("from an earlier run")
+    _, out_dir = go(tmp_path, task, fake(tmp_path, "stale"))
+    assert json.loads((out_dir / "workdir" / "stale.json").read_text()) == ["project", "state",
+                                                                          "stderr.raw", "stdout.raw"]
+    assert not root.exists()
 
 
 def test_resume_skips_done_rows(tmp_path):
@@ -314,3 +360,61 @@ def test_login_name_is_scrubbed_and_checked(tmp_path, monkeypatch):
     rows = [_row(tmp_path, "pi", "t1", 1, transcript="drwxr-xr-x 1 zed staff\n"), _row(tmp_path, "claude", "t1", 1)]
     problems = check(tmp_path, rows)
     assert len(problems) == 1 and "login name" in problems[0]
+
+
+# --- transcript audit --------------------------------------------------------------------
+
+WORK = ["/tmp/hrun/project", "/private/tmp/hrun/project"]
+REPO = ["/Users/<USER>/workspace/projects/benchmark"]
+
+
+def _pi_call(tool, **args):
+    return json.dumps({"type": "tool_execution_start", "toolName": tool, "args": args})
+
+
+def _claude_call(tool, **inp):
+    return json.dumps({"type": "assistant", "message": {"content": [
+        {"type": "tool_use", "id": f"t{len(inp)}{tool}", "name": tool, "input": inp}]}})
+
+
+def test_audit_flags_writes_outside_workdir():
+    pi = "\n".join([_pi_call("write", path="/private/tmp/hrun/project/a.py"),
+                    _pi_call("write", path="b.py"),
+                    _pi_call("edit", path="/private/tmp/hrun/projec/c.py"),
+                    _pi_call("read", path="/etc/hosts")])
+    assert run.audit_transcript("pi", pi, WORK, REPO) == ["edit outside the workdir: /private/tmp/hrun/projec/c.py"]
+    claude = "\n".join([_claude_call("Write", file_path="/tmp/hrun/project/x.py"),
+                        _claude_call("Edit", file_path="/private/tmp/hrun/project2/x.py")])
+    assert run.audit_transcript("claude", claude, WORK, REPO) == [
+        "Edit outside the workdir: /private/tmp/hrun/project2/x.py"]
+
+
+def test_audit_flags_repo_path():
+    t = _pi_call("bash", command="find / -name x") + "\nfind: /Users/<USER>/workspace/projects/benchmark: denied\n"
+    assert run.audit_transcript("pi", t, WORK, REPO) == ["mentions the benchmark repo path"]
+
+
+def test_audit_reads_results_file(tmp_path, monkeypatch):
+    monkeypatch.setattr(run, "ROOT", tmp_path)
+    tp = tmp_path / "t.jsonl"
+    tp.write_text(_pi_call("write", path="/tmp/elsewhere/a.py") + "\n")
+    out = tmp_path / "r.jsonl"
+    out.write_text(json.dumps({"harness": "pi", "task_id": "t1", "attempt": 2, "transcript_path": "t.jsonl"}) + "\n")
+    assert run.audit(out) == ["pi t1 attempt 2: write outside the workdir: /tmp/elsewhere/a.py"]
+
+
+def test_audit_flags_tmp_files_used_before_created():
+    t = "\n".join([
+        _pi_call("bash", command="printf 'a,b\\n1,2\\n' > /tmp/t.csv && python3 x.py /tmp/t.csv"),
+        _pi_call("bash", command="cd /tmp && mkdir -p /tmp/verify && cp /private/tmp/hrun/project/s.py /tmp/verify/s.py"),
+        _pi_call("read", path="/tmp/verify/s.py"),
+        _pi_call("write", path="/tmp/scratch.py"),
+        _pi_call("bash", command="python3 /tmp/scratch.py"),
+        _pi_call("read", path="/tmp/old_from_last_run.py"),
+        _pi_call("bash", command="ls /private/tmp/leftover/ && cat /private/tmp/leftover/x"),
+    ])
+    assert run.audit_transcript("pi", t, WORK, REPO) == [
+        "write outside the workdir: /tmp/scratch.py",
+        "used /tmp file it didn't create: /tmp/old_from_last_run.py",
+        "used /tmp file it didn't create: /tmp/leftover",
+    ]

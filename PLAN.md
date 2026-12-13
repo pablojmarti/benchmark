@@ -2,7 +2,7 @@
 
 **Goal:** Test how well my local model codes in different harnesses (Pi, Claude Code, etc.), so I can make an informed choice about which harness to use.
 
-**Status:** Approved 2026-12-10. Phase 1 done 2026-12-10 (see `handoff/phase-1.md`). Phase 2 done 2026-12-11 (see `handoff/phase-2.md`). Phase 3 done 2026-12-12 (see `handoff/phase-3.md`).
+**Status:** Approved 2026-12-10. Phase 1 done 2026-12-10 (see `handoff/phase-1.md`). Phase 2 done 2026-12-11 (see `handoff/phase-2.md`). Phase 3 done 2026-12-12 (see `handoff/phase-3.md`). Phase 4 done 2026-12-13 (see `handoff/phase-4.md`; the first full run was redone after two runner fixes).
 
 ## Starting point
 
@@ -27,7 +27,8 @@
 - **Sampling is locked on the server** (decided 2026-12-10). Claude Code cannot set temperature, so neither harness sets it. Both request the server alias `Qwen3.6-35B-A3B-4bit:bench`, which forces the values in `config/model.toml` (temperature, top_p, top_k, max tokens, thinking on).
 - **Thinking on, effort `high`** for every run (decided 2026-12-10, from captured requests). Pi gets `--thinking high`, Claude Code gets `--effort high`. Max output tokens is 32768 for both (Pi `maxTokens`, Claude Code `CLAUDE_CODE_MAX_OUTPUT_TOKENS`). Neither harness sends temperature/top_p/top_k, so the `:bench` profile sets them.
 - **Pi uses `openai-completions`** (how I run it day to day). Claude Code uses the Anthropic Messages API.
-- **Harness workdirs live outside this repo** (in `$TMPDIR`), so neither harness finds this repo's `AGENTS.md`/`CLAUDE.md` by walking up parent dirs.
+- **Harness workdirs live outside this repo**, so neither harness finds this repo's `AGENTS.md`/`CLAUDE.md` by walking up parent dirs. The workdir is the fixed, short path `/tmp/hrun/project`, wiped before and after each run (decided 2026-12-12). The first Phase 4 run used a long random `$TMPDIR` path. The model often copied it wrong and wrote files outside the graded workdir, which caused 7 of its 40 failures.
+- **Harnesses can't read this repo** (decided 2026-12-12). Each harness runs under macOS `sandbox-exec` with one rule: no reads or writes under the benchmark repo. Everything else stays allowed, so this is not a general sandbox. Why: in the first Phase 4 run, a harness used `find /` to locate the repo and read a task's hidden tests.
 - **API key handling (both harnesses):**
   - The key lives only in the macOS Keychain (service `local-llm-benchmark`). I add it myself in my own terminal with `security add-generic-password -a "$USER" -s local-llm-benchmark -w`, so it never enters an agent session. No `.env` file.
   - The base URL is not secret, but the repo is public, so it stays out of git: `config/local.toml` (gitignored, template `config/local.example.toml`) or `LOCAL_LLM_BASE_URL`.
@@ -100,6 +101,7 @@ Each phase must leave its work so a new agent, in a fresh session with no chat h
 ### Phase 4: Full run (unattended, about 5–10 hours of machine time)
 
 - 15 tasks × 2 harnesses × 3 attempts = 90 runs. Hard time limit per run: easy 10 min, medium 20 min, hard 30 min.
+- **Rerun (decided 2026-12-12).** The first full run (`results/full-run1.jsonl`, kept locally) had two setup bugs: files written to a garbled workdir path, and one run that read hidden tests. Both are fixed in the runner. Before the full rerun, a short trial (`from-scratch-easy`, `write-tests-medium`, `refactor-hard` × both harnesses × 1 attempt) must pass `--check` with no audit warnings that point to the setup.
 
 **Done when:** all 90 runs have a result, including timeouts and crashes.
 
