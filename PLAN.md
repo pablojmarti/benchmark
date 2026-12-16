@@ -42,7 +42,7 @@
 Each phase must leave its work so a new agent, in a fresh session with no chat history, can check it and continue.
 
 - **Deliverable:** files on disk at the paths listed under each phase. Chat messages and `runs/` do not count: `runs/` is scratch space. Anything the next phase needs goes outside it.
-- **`results/` is local only** (gitignored, decided 2026-12-12): results files and transcripts stay on this machine, because transcripts are large and hard to keep free of personal data in a public repo. The runner still redacts them. What gets committed from Phases 3–5 is code, handoffs, `REPORT.md` and the charts in `report/`.
+- **`results/` is local only** (gitignored, decided 2026-12-12): results files and transcripts stay on this machine, because transcripts are large and hard to keep free of personal data in a public repo. The runner still redacts them. What gets committed from Phases 3–5 is code, handoffs, `REPORT.md` and `report/summary.md`. The chart images in `report/` are gitignored too (decided 2026-12-16, to keep the repo small); `runner/report.py` rebuilds them.
 - **Verify:** one command, listed under each phase, that a fresh agent runs to confirm the phase is done. It exits 0 on success and prints a short summary.
 - **Handoff file:** `handoff/phase-N.md`, written when the phase finishes, using `handoff/TEMPLATE.md`. It never contains secrets.
 - A phase is done only when its "Done when" criterion is met, its verify command passes and its handoff file exists.
@@ -117,5 +117,5 @@ Each phase must leave its work so a new agent, in a fresh session with no chat h
 
 **Done when:** the recommendation is written in `REPORT.md`.
 
-- **Deliverable:** `REPORT.md`; charts in `report/`; `runner/report.py`, which rebuilds the charts from `results/full.jsonl`.
+- **Deliverable:** `REPORT.md`; `report/summary.md` (committed) and chart images in `report/` (gitignored, local only); `runner/report.py`, which rebuilds both from `results/full.jsonl`.
 - **Verify:** `uv run runner/report.py` regenerates `report/` without errors.
