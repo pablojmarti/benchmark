@@ -79,7 +79,7 @@ Proposed runs per setup in each round, 60 in total:
 - The 5 new tasks and the 3 existing add-feature tasks × 6 attempts = 48 runs. These decide the result.
 - The other 12 tasks × 1 attempt = 12 runs. These show whether the setup breaks something that worked.
 
-Each round has two setups, so 120 runs. That is roughly 10 hours if Qwen4 wins, less with Qwen3.6. Work out the real number from the Phase 6 times first. With 48 runs per setup, only a jump of about 25 points is reliably visible.
+Each round has two setups, so 120 runs. That is roughly 10 hours if Qwen4 wins, less with Qwen3.6. Work out the real number from the Phase 6 times first. With 48 runs per setup, a real jump from 50% to 80% is detected about 83% of the time, and 50% to 75% about 64% of the time. Smaller gains will mostly end as "can't tell yet".
 
 **Done when:** both rounds have all their runs, and the report says for each setup: better, worse or can't tell yet.
 
