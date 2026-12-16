@@ -6,8 +6,7 @@ Usage:
 
 Reads only the results file and the compact transcripts it points to (results/transcripts/...).
 Both are local only (gitignored). What it writes to report/ is aggregate numbers and run ids,
-never transcript text. report/summary.md is committed; the chart images (report/*.png) are
-gitignored to keep the repo small (decided 2026-12-16) and rebuilt by this script.
+never transcript text, so report/ can be committed.
 
 Caveats from the Phase 4 handoff, and how this script handles them:
   - tests_total == 0 means the grader timed out (no junit report). The run still FAILs, but its
