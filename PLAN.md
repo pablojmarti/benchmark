@@ -118,4 +118,5 @@ Each phase must leave its work so a new agent, in a fresh session with no chat h
 **Done when:** the recommendation is written in `REPORT.md`.
 
 - **Deliverable:** `REPORT.md`; charts in `report/`; `runner/report.py`, which rebuilds the charts from `results/full.jsonl`.
+- **Regrade (decided 2026-12-16).** add-feature-hard's two crash tests assumed an append-only commit and failed a whole-file replace (temp file + `os.replace`), which is also atomic. The tests were made design-neutral, and `runner/regrade.py` regraded that task's 6 saved workdirs (both harnesses) into `results/full-regraded.jsonl`; no harness was rerun, because the harnesses never see hidden tests and the prompt didn't change. `results/full.jsonl` stays as recorded. `runner/report.py` reads the regraded file and shows the original grades next to it.
 - **Verify:** `uv run runner/report.py` regenerates `report/` without errors.

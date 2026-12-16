@@ -1,8 +1,13 @@
 """Phase 5 report: rebuild the summary tables and charts in report/ from a results file.
 
 Usage:
-    uv run runner/report.py                                  # reads results/full.jsonl, writes report/
+    uv run runner/report.py                                  # reads the default results file, writes report/
     uv run runner/report.py --results results/full.jsonl --out report
+
+Default results file: results/full-regraded.jsonl if it exists, else results/full.jsonl.
+The regraded file is full.jsonl with add-feature-hard regraded after its two crash tests were
+fixed (user, 2026-12-16; see runner/regrade.py). summary.md lists every regraded run with its
+original grade, and the per-harness table shows the pass count before the regrade too.
 
 Reads only the results file and the compact transcripts it points to (results/transcripts/...).
 Both are local only (gitignored). What it writes to report/ is aggregate numbers and run ids,
@@ -138,6 +143,7 @@ def harness_summary(rows: list[dict]) -> dict:
         out[h] = {
             "runs": len(rs),
             "passed": sum(r["passed"] for r in rs),
+            "passed_original": sum(r.get("passed_original", r["passed"]) for r in rs),
             "ok": sum(r["status"] == "ok" for r in rs),
             "timeout": sum(r["status"] == "timeout" for r in rs),
             "crash": sum(r["status"] == "crash" for r in rs),
@@ -199,6 +205,8 @@ def summary_md(rows: list[dict], source: str) -> str:
         L.append(f"| {name} | " + " | ".join(f(hs[h]) for h in present) + " |")
 
     line("Passed", lambda s: f"{s['passed']}/{s['runs']} ({100 * s['passed'] / s['runs']:.0f}%)")
+    if any(r.get("regraded") for r in rows):
+        line("Passed, before regrade", lambda s: f"{s['passed_original']}/{s['runs']}")
     line("Status", lambda s: f"{s['ok']} ok, {s['timeout']} timeout, {s['crash']} crash")
     line("Median time per run", lambda s: f"{_fmt(s['median_s'])} s")
     line("Median time, passed runs", lambda s: f"{_fmt(s['median_s_passed'])} s")
@@ -227,6 +235,13 @@ def summary_md(rows: list[dict], source: str) -> str:
         L.append("")
 
     L += ["## Caveats", ""]
+    rg = [r for r in rows if r.get("regraded")]
+    if rg:
+        L.append(f"**Regraded ({len(rg)}).** These tasks' hidden tests were fixed after the run, and the saved "
+                 "workdirs were graded again (`runner/regrade.py`). The harnesses were not rerun.")
+        L += [f"- {_run_id(r)}: {r['tests_passed_original']}/{r['tests_total_original']} "
+              f"{'PASS' if r['passed_original'] else 'FAIL'} → {_tests(r)} {'PASS' if r['passed'] else 'FAIL'}"
+              for r in rg] + [""]
     cap = [r for r in rows if r["output_cap"]]
     L.append(f"**Ended by output cap ({len(cap)}).** The model used up the 32,768 output tokens in one "
              "reply. Pi stops (stopReason `length`); Claude Code retries, then exits 1 (`crash`).")
@@ -394,7 +409,9 @@ def charts(rows: list[dict], out: Path) -> list[Path]:
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    ap.add_argument("--results", type=Path, default=ROOT / "results" / "full.jsonl")
+    regraded = ROOT / "results" / "full-regraded.jsonl"
+    ap.add_argument("--results", type=Path,
+                    default=regraded if regraded.is_file() else ROOT / "results" / "full.jsonl")
     ap.add_argument("--out", type=Path, default=ROOT / "report")
     a = ap.parse_args(argv)
     if not a.results.is_file():

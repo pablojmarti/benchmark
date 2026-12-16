@@ -143,3 +143,19 @@ def test_charts_are_written(tmp_path):
 def test_main_fails_cleanly_without_results(tmp_path, capsys):
     assert report.main(["--results", str(tmp_path / "nope.jsonl"), "--out", str(tmp_path)]) == 1
     assert "local only" in capsys.readouterr().err
+
+
+def test_regraded_rows_show_original_grade(tmp_path):
+    r = row(harness="pi", task="add-feature-hard", passed=True, tp=22, tt=22)
+    r.update({"regraded": True, "passed_original": False, "tests_passed_original": 20,
+              "tests_total_original": 22})
+    rows = [report.annotate(r, None), report.annotate(row(harness="pi", passed=False, tp=1, tt=5), None)]
+    md = report.summary_md(rows, "results/full-regraded.jsonl")
+    assert "| Passed | 1/2 (50%) |" in md
+    assert "| Passed, before regrade | 0/2 |" in md
+    assert "Pi add-feature-hard #1: 20/22 FAIL → 22/22 tests PASS" in md
+
+
+def test_no_regrade_line_without_regraded_rows():
+    md = report.summary_md([report.annotate(row(), None)], "results/full.jsonl")
+    assert "before regrade" not in md and "Regraded" not in md
