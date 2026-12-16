@@ -136,7 +136,7 @@ def test_charts_are_written(tmp_path):
     out.mkdir()
     paths = report.charts(rows, out)
     assert [p.name for p in paths] == ["pass_rate_by_category.png", "pass_rate_by_task.png",
-                                       "time_by_task.png", "tokens_by_task.png"]
+                                       "failure_causes.png", "time_by_task.png", "tokens_by_task.png"]
     assert all(p.stat().st_size > 1000 for p in paths)
 
 
@@ -159,3 +159,89 @@ def test_regraded_rows_show_original_grade(tmp_path):
 def test_no_regrade_line_without_regraded_rows():
     md = report.summary_md([report.annotate(row(), None)], "results/full.jsonl")
     assert "before regrade" not in md and "Regraded" not in md
+
+
+# --- failure causes and tool use ------------------------------------------------------
+
+def assistant_text(text):
+    return {"type": "assistant", "message": {"content": [{"type": "text", "text": text}]}}
+
+
+def test_failure_cause_priority():
+    cap = report.annotate(row(passed=False, tp=0, tt=67), jl(pi_msg("length")))
+    assert cap["cause"] == "output-cap"
+    hung = report.annotate(row(harness="claude", passed=False, status="timeout"), jl(result(1000, 1, 1)))
+    assert hung["cause"] == "hung"
+    to = report.annotate(row(harness="claude", passed=False, status="timeout", tin=None, tout=None),
+                         jl(assistant_text("Let me fix that")))
+    assert to["cause"] == "timeout"
+    gt = report.annotate(row(harness="claude", passed=False, tp=0, tt=0), jl(result(1000, 1, 1)))
+    assert gt["cause"] == "code-hangs"
+    assert report.annotate(row(), jl(pi_msg("stop")))["cause"] is None
+
+
+def test_stopped_mid_task_vs_wrong_code():
+    mid = report.annotate(row(harness="claude", passed=False),
+                          jl(assistant_text("Let me pick up where we left off."), result(1000, 1, 1)))
+    assert mid["cause"] == "stopped-mid-task"
+    done = report.annotate(row(harness="claude", passed=False),
+                           jl(assistant_text("All tests pass. Summary: ..."), result(1000, 1, 1)))
+    assert done["cause"] == "wrong-code"
+
+
+def test_write_tests_failure_is_weak_tests():
+    r = report.annotate(row(task="write-tests-medium", passed=False), jl(pi_msg("stop")))
+    assert r["cause"] == "weak-tests"
+
+
+def test_claude_tool_use_counts():
+    text = jl(
+        {"type": "assistant", "message": {"content": [
+            {"type": "tool_use", "id": "1", "name": "Bash", "input": {}},
+            {"type": "tool_use", "id": "2", "name": "Edit", "input": {}},
+            {"type": "tool_use", "id": "3", "name": "Bash", "input": {}},
+            {"type": "tool_use", "id": "4", "name": "Agent", "input": {}}]}},
+        {"type": "user", "message": {"content": [
+            {"type": "tool_result", "tool_use_id": "1", "is_error": True, "content": "Exit code 1"},
+            {"type": "tool_result", "tool_use_id": "2", "is_error": True,
+             "content": "<tool_use_error>String to replace not found in file.</tool_use_error>"},
+            {"type": "tool_result", "tool_use_id": "3", "is_error": False, "content": "ok"},
+            {"type": "tool_result", "tool_use_id": "4", "is_error": False, "content": "ok"}]}})
+    r = report.annotate(row(harness="claude"), text)
+    assert (r["tool_results"], r["bad_calls"], r["failed_commands"]) == (4, 1, 1)
+    assert r["agent_tools"] == {"Agent": 1}
+
+
+def test_pi_tool_use_counts():
+    text = jl({"type": "tool_execution_end", "toolName": "bash", "isError": True},
+              {"type": "tool_execution_end", "toolName": "edit", "isError": True},
+              {"type": "tool_execution_end", "toolName": "read", "isError": False})
+    r = report.annotate(row(), text)
+    assert (r["tool_results"], r["bad_calls"], r["failed_commands"]) == (3, 1, 1)
+    assert r["agent_tools"] == {}
+
+
+GRADE = """\
+FAILED ../x/tests/test_a.py::test_values[1e3]
+FAILED ../x/tests/test_a.py::test_values[nan]
+ERROR ../x/tests/test_a.py::test_other
+FAILED ../x/tests/test_m.py::test_suite_catches_mutant[m2_drains]
+2 failed, 3 passed
+"""
+
+
+def test_failing_tests_folds_params_unless_asked():
+    assert report.failing_tests(GRADE) == ["test_values", "test_other", "test_suite_catches_mutant"]
+    assert "test_suite_catches_mutant[m2_drains]" in report.failing_tests(GRADE, keep_params=True)
+
+
+def test_attach_failing_tests_prefers_regrade(tmp_path):
+    d = tmp_path / "pi-bug-fix-easy-1"
+    d.mkdir()
+    (d / "grade.txt").write_text("FAILED a.py::test_old\n")
+    (d / "grade-regrade.txt").write_text("FAILED a.py::test_new\n")
+    plain = row(passed=False)
+    regraded = dict(row(passed=False), regraded=True)
+    assert report.attach_failing_tests([plain, regraded], tmp_path)
+    assert plain["failing_tests"] == ["test_old"] and regraded["failing_tests"] == ["test_new"]
+    assert report.attach_failing_tests([plain], tmp_path / "missing") is False

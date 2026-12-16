@@ -60,6 +60,100 @@ Tokens in = every input token the model processed, cached or not, summed over re
 | write-tests-medium | 0/3 | 2/3 |
 | write-tests-hard | 3/3 | 2/3 |
 
+## Why runs failed
+
+One cause per failed run, assigned by rules in `failure_cause()` (first match wins).
+
+| cause | Pi | Claude Code | meaning |
+|---|---|---|---|
+| output-cap | 5 | 1 | one reply used all 32,768 output tokens (mostly thinking) |
+| hung | 0 | 1 | done, then a background task kept the harness alive |
+| timeout | 0 | 2 | still working at the time limit |
+| code-hangs | 0 | 1 | the hidden tests hung on the run's code (grader timeout) |
+| stopped-mid-task | 0 | 1 | last message announces more work, then the run ends |
+| weak-tests | 3 | 2 | the model's tests miss at least one planted bug |
+| wrong-code | 7 | 12 | finished and reported success, hidden tests found bugs |
+| **total failed** | 15 | 20 | |
+
+stopped-mid-task: Claude Code add-feature-hard #3 (16/22 tests).
+timeout: Claude Code from-scratch-medium #3 (122/126 tests), Claude Code from-scratch-hard #2 (58/67 tests).
+
+<details><summary>Every failed run</summary>
+
+| run | cause | status | tests | tool calls |
+|---|---|---|---|---|
+| Claude Code bug-fix-hard #2 | wrong-code | ok | 26/27 tests | 24 |
+| Pi add-feature-easy #1 | wrong-code | ok | 93/94 tests | 16 |
+| Claude Code add-feature-easy #2 | code-hangs | ok | tests unknown | 19 |
+| Claude Code add-feature-easy #3 | wrong-code | ok | 93/94 tests | 29 |
+| Pi add-feature-medium #1 | wrong-code | ok | 21/24 tests | 17 |
+| Pi add-feature-medium #2 | wrong-code | ok | 21/24 tests | 18 |
+| Pi add-feature-medium #3 | wrong-code | ok | 20/24 tests | 19 |
+| Claude Code add-feature-medium #1 | wrong-code | ok | 12/24 tests | 29 |
+| Claude Code add-feature-medium #2 | wrong-code | ok | 21/24 tests | 35 |
+| Claude Code add-feature-medium #3 | wrong-code | ok | 20/24 tests | 50 |
+| Pi add-feature-hard #2 | wrong-code | ok | 20/22 tests | 26 |
+| Claude Code add-feature-hard #1 | wrong-code | ok | 20/22 tests | 34 |
+| Claude Code add-feature-hard #2 | wrong-code | ok | 15/22 tests | 32 |
+| Claude Code add-feature-hard #3 | stopped-mid-task | ok | 16/22 tests | 45 |
+| Claude Code refactor-medium #3 | wrong-code | ok | 17/18 tests | 45 |
+| Pi from-scratch-easy #1 | wrong-code | ok | 14/24 tests | 3 |
+| Claude Code from-scratch-easy #1 | wrong-code | ok | 12/24 tests | 13 |
+| Claude Code from-scratch-easy #2 | hung | timeout | 24/24 tests | 6 |
+| Claude Code from-scratch-easy #3 | wrong-code | ok | 22/24 tests | 11 |
+| Pi from-scratch-medium #1 | output-cap | ok | 0/126 tests | 0 |
+| Pi from-scratch-medium #2 | wrong-code | ok | 122/126 tests | 20 |
+| Pi from-scratch-medium #3 | output-cap | ok | 0/126 tests | 0 |
+| Claude Code from-scratch-medium #1 | wrong-code | ok | 125/126 tests | 40 |
+| Claude Code from-scratch-medium #3 | timeout | timeout | 122/126 tests | 6 |
+| Pi from-scratch-hard #1 | output-cap | ok | 0/67 tests | 0 |
+| Pi from-scratch-hard #2 | output-cap | ok | 0/67 tests | 0 |
+| Pi from-scratch-hard #3 | output-cap | ok | 50/67 tests | 3 |
+| Claude Code from-scratch-hard #1 | wrong-code | ok | 58/67 tests | 67 |
+| Claude Code from-scratch-hard #2 | timeout | timeout | 58/67 tests | 41 |
+| Claude Code from-scratch-hard #3 | output-cap | crash | 0/67 tests | 0 |
+| Pi write-tests-medium #1 | weak-tests | ok | 5/7 tests | 6 |
+| Pi write-tests-medium #2 | weak-tests | ok | 6/7 tests | 8 |
+| Pi write-tests-medium #3 | weak-tests | ok | 6/7 tests | 5 |
+| Claude Code write-tests-medium #2 | weak-tests | ok | 6/7 tests | 13 |
+| Claude Code write-tests-hard #3 | weak-tests | ok | 7/8 tests | 14 |
+
+</details>
+
+## Failing hidden tests by task
+
+Failed runs that still ran tests (not output cap or code hangs). A test failing in every run of a task points at either a shared model blind spot or a task problem; each such case was checked against the prompt (see REPORT.md).
+
+| task | failed runs | tests failing most often (failed runs) |
+|---|---|---|
+| bug-fix-hard | 1 (CC #2) | `test_set_on_loop_var_stays_in_loop` (1) |
+| add-feature-easy | 2 (Pi #1, CC #3) | `test_unique_bad_max_length` (1), `test_unique_fits_without_suffix` (1) |
+| add-feature-medium | 6 (Pi #1, Pi #2, Pi #3, CC #1, CC #2, CC #3) | `test_add_without_due_saves_null` (6), `test_due_command_set_and_clear` (6), `test_loads_file_without_due_key` (6) |
+| add-feature-hard | 4 (Pi #2, CC #1, CC #2, CC #3) | `test_commit_persists` (3), `test_commit_is_atomic_on_disk` (2), `test_compact_in_tx_raises` (2) |
+| refactor-medium | 1 (CC #3) | `test_no_mutable_settings_state_in_modules` (1) |
+| from-scratch-easy | 3 (Pi #1, CC #1, CC #3) | `test_blank_lines_ignored` (2), `test_delimiter` (2), `test_not_numeric_values` (2) |
+| from-scratch-medium | 3 (Pi #2, CC #1, CC #3) | `test_invalid_ranges` (2), `test_comparators` (1), `test_max_satisfying` (1) |
+| from-scratch-hard | 2 (CC #1, CC #2) | `test_cycle_beats_other_errors` (2), `test_depends_on_cycle` (2), `test_error_propagation` (2) |
+| write-tests-medium | 4 (Pi #1, Pi #2, Pi #3, CC #2) | `test_suite_catches_mutant[m2_failed_acquire_drains]` (4), `test_suite_catches_mutant[m4_wait_ignores_tokens]` (1) |
+| write-tests-hard | 1 (CC #3) | `test_suite_catches_mutant[m4_gap_runs_past_day_end]` (1) |
+
+## Tool use
+
+| | Pi | Claude Code |
+|---|---|---|
+| Tool results | 568 | 943 |
+| Rejected calls (bad arguments, edit text not found, …) | 13 (2.3%) | 10 (1.1%) |
+| Shell commands that exited non-zero | 46 (8.1%) | 122 (12.9%) |
+| Runs that used agent/background tools | 0 (0 passed) | 6 (1 passed) |
+
+Agent/background tools are Claude Code's own (Agent, Task, ScheduleWakeup, ListAgents, Monitor, TaskOutput, TaskStop, BashOutput, KillShell); Pi has none.
+- Claude Code add-feature-medium #1: Agent ×1 — FAIL
+- Claude Code add-feature-medium #2: Agent ×1 — FAIL
+- Claude Code add-feature-medium #3: Agent ×1, ScheduleWakeup ×1 — FAIL
+- Claude Code add-feature-hard #3: Agent ×1, ListAgents ×12, ScheduleWakeup ×12 — FAIL
+- Claude Code refactor-medium #1: Agent ×1 — PASS
+- Claude Code refactor-medium #3: Agent ×1 — FAIL
+
 ## Caveats
 
 **Regraded (6).** These tasks' hidden tests were fixed after the run, and the saved workdirs were graded again (`runner/regrade.py`). The harnesses were not rerun.
