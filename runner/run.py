@@ -6,6 +6,7 @@ Usage:
     uv run runner/run.py --dry-run --tasks bug-fix-easy             # no key, no network: print commands
     uv run runner/run.py --check results/full.jsonl                 # verify a results file (no key, no network)
     uv run runner/run.py --check results/trial.jsonl --tasks a b c --attempts 1
+    uv run runner/run.py --model-config config/model-qwen4.toml --harnesses pi --out results/qwen4.jsonl
 
 Each run:
   1. wipes WORK_ROOT (/tmp/hrun) and copies the task's repo/ into WORK_ROOT/project, with a fresh,
@@ -71,6 +72,7 @@ import tomllib
 from datetime import datetime, timezone
 from pathlib import Path
 
+from benchconfig import MODEL_CONFIG
 from smoke import build_launch, endpoint_strings, load_config, probe, read_key, redact
 from validate_tasks import TASKS_DIR, find_tasks, run_hidden_tests
 
@@ -424,6 +426,13 @@ def load_done(out: Path) -> set[tuple[str, str, int]]:
     return done
 
 
+def other_models(out: Path, model_id: str) -> set[str]:
+    """Models already in a results file besides model_id. One results file holds one model."""
+    if not out.exists():
+        return set()
+    return {json.loads(l)["model"] for l in out.read_text().splitlines() if l.strip()} - {model_id}
+
+
 def plan_runs(task_ids: list[str], harnesses: list[str], attempts: int,
               done: set[tuple[str, str, int]]) -> list[tuple[int, str, str]]:
     """(attempt, task_id, harness) in run order, minus the ones already done."""
@@ -572,6 +581,8 @@ def main() -> int:
     ap.add_argument("--out", type=Path, help="results JSONL (appended to; existing rows are skipped)")
     ap.add_argument("--dry-run", action="store_true", help="no key, no network; print what would run")
     ap.add_argument("--check", type=Path, metavar="RESULTS", help="verify a results file and its transcripts")
+    ap.add_argument("--model-config", type=Path, default=MODEL_CONFIG,
+                    help="locked model settings (default: config/model.toml)")
     args = ap.parse_args()
 
     all_tasks = {p.name: p for p in find_tasks(TASKS_DIR)}
@@ -583,7 +594,7 @@ def main() -> int:
     if not args.dry_run and not args.out and not args.check:
         ap.error("--out is required (except with --dry-run or --check)")
 
-    model_cfg, harness_cfg = load_config()
+    model_cfg, harness_cfg = load_config(args.model_config)
     if args.check:
         fp = json.loads(FINGERPRINT.read_text()) if FINGERPRINT.exists() else None
         problems = check(args.check.resolve(), task_ids, args.harnesses, args.attempts,
@@ -598,6 +609,10 @@ def main() -> int:
         print("OK" if not problems else f"FAIL: {len(problems)} problem(s)")
         return 0 if not problems else 1
     out = args.out.resolve() if args.out else None
+    mixed = other_models(out, model_cfg["model"]["id"]) if out else set()
+    if mixed:
+        print(f"FAIL: {args.out} already holds runs of {', '.join(sorted(mixed))}; use another --out.")
+        return 2
     done = load_done(out) if out else set()
     todo = plan_runs(task_ids, args.harnesses, args.attempts, done)
     print(f"{len(todo)} runs to do ({len(done)} already in {args.out})" if out else f"{len(todo)} runs")

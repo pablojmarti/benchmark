@@ -2,7 +2,7 @@
 
 **Goal:** Test how well my local model codes in different harnesses (Pi, Claude Code, etc.), so I can make an informed choice about which harness to use.
 
-**Status:** Approved 2026-12-10. Phase 1 done 2026-12-10 (see `handoff/phase-1.md`). Phase 2 done 2026-12-11 (see `handoff/phase-2.md`). Phase 3 done 2026-12-12 (see `handoff/phase-3.md`). Phase 4 done 2026-12-13 (see `handoff/phase-4.md`; the first full run was redone after two runner fixes). Phase 5 done 2026-12-16 (see `handoff/phase-5.md`; the recommendation is in `REPORT.md`).
+**Status:** Approved 2026-12-10. Phase 1 done 2026-12-10 (see `handoff/phase-1.md`). Phase 2 done 2026-12-11 (see `handoff/phase-2.md`). Phase 3 done 2026-12-12 (see `handoff/phase-3.md`). Phase 4 done 2026-12-13 (see `handoff/phase-4.md`; the first full run was redone after two runner fixes). Phase 5 done 2026-12-16 (see `handoff/phase-5.md`; the recommendation is in `REPORT.md`). Phase 6 added 2026-12-16.
 
 ## Starting point
 
@@ -120,3 +120,22 @@ Each phase must leave its work so a new agent, in a fresh session with no chat h
 - **Deliverable:** `REPORT.md`; charts in `report/`; `runner/report.py`, which rebuilds the charts from `results/full.jsonl`.
 - **Regrade (decided 2026-12-16).** add-feature-hard's two crash tests assumed an append-only commit and failed a whole-file replace (temp file + `os.replace`), which is also atomic. The tests were made design-neutral, and `runner/regrade.py` regraded that task's 6 saved workdirs (both harnesses) into `results/full-regraded.jsonl`; no harness was rerun, because the harnesses never see hidden tests and the prompt didn't change. `results/full.jsonl` stays as recorded. `runner/report.py` reads the regraded file and shows the original grades next to it.
 - **Verify:** `uv run runner/report.py` regenerates `report/` without errors.
+
+### Phase 6: Compare Qwen4 with Qwen3.6 (about 2 hours, mostly machine time)
+
+Question: should Qwen4-35B-A3B replace Qwen3.6-35B-A3B as my local coding model? (Added 2026-12-16, user.)
+
+- **Pi only**, the harness recommended in Phase 5: 15 tasks × 3 attempts = 45 runs. The baseline is Pi's 45 Qwen3.6 rows in `results/full-regraded.jsonl`; they are not rerun.
+- **Model:** `unsloth/Qwen4-35B-A3B-MLX-4bit`, settings in `config/model-qwen4.toml`, selected with `--model-config`. `config/model.toml` stays the Qwen3.6 baseline.
+- **Kept the same:** Pi 1.8.0, its flags, prompts, hidden tests, time limits, thinking effort `high`, 128,000 context, 32,768 output tokens.
+- **Different on purpose:** temperature 1.0 instead of 0.6. Each model runs at its own recommended sampling values.
+
+1. Prepare: model selection, profile script, `runner/compare_models.py`.
+2. Trial: `from-scratch-easy`, `write-tests-medium`, `refactor-hard` × 1 attempt, into `results/qwen4-trial.jsonl`. It must pass `--check`.
+3. Full run, in the background, into `results/qwen4.jsonl`.
+4. Write the result into `REPORT.md`.
+
+**Done when:** all 45 runs have a result and `REPORT.md` says which model to use.
+
+- **Deliverable:** `config/model-qwen4.toml`; `runner/compare_models.py`; `report/models.md`; the new section in `REPORT.md`; `results/qwen4.jsonl` (local only).
+- **Verify:** `uv run runner/run.py --check results/qwen4.jsonl --harnesses pi --model-config config/model-qwen4.toml && uv run runner/compare_models.py`

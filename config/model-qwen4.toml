@@ -1,0 +1,26 @@
+# Locked settings for the Phase 6 model comparison (Qwen4 vs Qwen3.6). No secrets here.
+# Use it with --model-config config/model-qwen4.toml. config/model.toml stays the Qwen3.6 baseline.
+#
+# Same as the baseline: context window, output cap, thinking effort.
+# Different on purpose: temperature, because each model runs at its own recommended values.
+
+[endpoint]
+keychain_service = "local-llm-benchmark"     # read by the runner only, never by agents
+
+[model]
+# Weights: huggingface.co/unsloth/Qwen4-35B-A3B-MLX-4bit. The name must match what oMLX shows.
+id = "Qwen4-35B-A3B-MLX-4bit:bench"          # server alias that forces the settings below
+base_model = "Qwen4-35B-A3B-MLX-4bit"
+context_window = 128000
+max_output_tokens = 32768
+
+[sampling]                                   # recommended for thinking mode: unsloth.ai/docs/models/qwen4
+temperature = 1.0
+top_p = 0.95
+top_k = 20
+min_p = 0.0
+presence_penalty = 0.0
+
+[thinking]
+enabled = true
+effort = "high"
