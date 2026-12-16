@@ -34,11 +34,16 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import statistics
 import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+
+# Scratch dir of the run that counts (Phase 4 handoff). It holds each run's grader output, used
+# for the "failing hidden tests" table. Gitignored; the table is skipped when it's missing.
+FULL_RUN_BATCH = ROOT / "runs" / "20261212-181537"
 
 HARNESSES = ["pi", "claude"]
 LABEL = {"pi": "Pi", "claude": "Claude Code"}
@@ -68,17 +73,77 @@ def _events(text: str) -> list[dict]:
     return out
 
 
+# Claude Code tools that start or manage other agents or background work. The local model
+# reaching for these is a harness effect worth counting (Pi has no such tools).
+AGENT_TOOLS = ("Agent", "Task", "ScheduleWakeup", "ListAgents", "Monitor", "TaskOutput", "TaskStop",
+               "BashOutput", "KillShell")
+
+
+def tool_use(harness: str, events: list[dict]) -> dict:
+    """Tool-result counts and the model's last text.
+
+    bad_calls: the harness rejected the call (invalid arguments, edit text not found, reading a
+    directory). failed_commands: a shell command ran and exited non-zero, usually the model's own
+    test script failing, which is normal work, not a bad call.
+    """
+    results = bad = failed = 0
+    agent_tools: dict[str, int] = {}
+    last_text = ""
+    if harness == "pi":
+        for e in events:
+            if e.get("type") == "tool_execution_end":
+                results += 1
+                if e.get("isError"):
+                    if e.get("toolName") == "bash":
+                        failed += 1
+                    else:
+                        bad += 1
+            elif e.get("type") == "message_end" and e.get("message", {}).get("role") == "assistant":
+                texts = [c.get("text", "") for c in e["message"].get("content") or []
+                         if isinstance(c, dict) and c.get("type") == "text"]
+                if texts and texts[-1].strip():
+                    last_text = texts[-1]
+    else:
+        names = {}
+        for e in events:
+            if e.get("type") == "assistant":
+                for c in e.get("message", {}).get("content") or []:
+                    if isinstance(c, dict) and c.get("type") == "tool_use":
+                        names[c.get("id")] = c.get("name")
+                        if c.get("name") in AGENT_TOOLS:
+                            agent_tools[c["name"]] = agent_tools.get(c["name"], 0) + 1
+                    elif isinstance(c, dict) and c.get("type") == "text" and c.get("text", "").strip():
+                        last_text = c["text"]
+            elif e.get("type") == "user":
+                for c in e.get("message", {}).get("content") or []:
+                    if not (isinstance(c, dict) and c.get("type") == "tool_result"):
+                        continue
+                    results += 1
+                    if c.get("is_error"):
+                        body = c.get("content")
+                        body = body if isinstance(body, str) else json.dumps(body)
+                        if names.get(c.get("tool_use_id")) == "Bash" and "<tool_use_error>" not in body:
+                            failed += 1
+                        else:
+                            bad += 1
+    return {"tool_results": results, "bad_calls": bad, "failed_commands": failed,
+            "agent_tools": agent_tools, "last_text": last_text}
+
+
 def transcript_flags(harness: str, text: str | None) -> dict:
     """Caveat facts read from one compact transcript. None values mean "transcript not available"."""
     if text is None:
         return {"output_cap": None, "result_events": None, "harness_done_s": None,
-                "result_success": None, "tokens_in_sum": None, "tokens_out_sum": None}
+                "result_success": None, "tokens_in_sum": None, "tokens_out_sum": None,
+                "tool_results": None, "bad_calls": None, "failed_commands": None,
+                "agent_tools": {}, "last_text": None}
     events = _events(text)
     if harness == "pi":
         cap = any(e.get("type") == "message_end" and e.get("message", {}).get("role") == "assistant"
                   and e["message"].get("stopReason") == "length" for e in events)
         return {"output_cap": cap, "result_events": None, "harness_done_s": None,
-                "result_success": None, "tokens_in_sum": None, "tokens_out_sum": None}
+                "result_success": None, "tokens_in_sum": None, "tokens_out_sum": None,
+                **tool_use(harness, events)}
     results = [e for e in events if e.get("type") == "result"]
     usages = [e["usage"] for e in results if isinstance(e.get("usage"), dict)]
     tin = sum(u.get("input_tokens", 0) + u.get("cache_creation_input_tokens", 0)
@@ -93,6 +158,7 @@ def transcript_flags(harness: str, text: str | None) -> dict:
                                                 for e in results),
         "tokens_in_sum": tin,
         "tokens_out_sum": tout,
+        **tool_use(harness, events),
     }
 
 
@@ -111,7 +177,51 @@ def annotate(row: dict, text: str | None) -> dict:
     if (f["result_events"] or 0) > 1 and f["tokens_in_sum"] is not None:
         r["tokens_in"], r["tokens_out"] = f["tokens_in_sum"], f["tokens_out_sum"]
         r["tokens_fixed"] = (r["tokens_in"], r["tokens_out"]) != (r["tokens_in_row"], r["tokens_out_row"])
+    for k in ("tool_results", "bad_calls", "failed_commands", "agent_tools"):
+        r[k] = f[k]
+    r["cause"] = failure_cause(r, f["last_text"])
     return r
+
+
+# --- why a run failed ----------------------------------------------------------------
+#
+# One cause per failed run, first match wins. Every rule reads only the results row and the
+# transcript, so the classification is reproducible.
+CAUSES = {
+    "output-cap": "Output cap: one reply used all 32,768 output tokens (mostly thinking)",
+    "hung": "Finished but hung: done, then a background task kept the harness alive",
+    "timeout": "Timeout: still working at the time limit",
+    "crash": "Crash: the harness exited with an error",
+    "code-hangs": "Code hangs: the hidden tests hung on the run's code (grader timeout)",
+    "stopped-mid-task": "Stopped mid-task: last message announces more work, then the run ends",
+    "weak-tests": "Weak test suite: the model's tests miss at least one planted bug",
+    "wrong-code": "Wrong code: finished and reported success, hidden tests found bugs",
+}
+
+
+def _announces_more_work(text: str | None) -> bool:
+    t = (text or "").strip()
+    return bool(t) and (t.endswith(":") or t.lower().startswith(("let me ", "now let me ", "i need to ")))
+
+
+def failure_cause(r: dict, last_text: str | None) -> str | None:
+    if r["passed"]:
+        return None
+    if r.get("output_cap"):
+        return "output-cap"
+    if r.get("hung"):
+        return "hung"
+    if r["status"] == "timeout":
+        return "timeout"
+    if r["status"] == "crash":
+        return "crash"
+    if r.get("grader_timeout"):
+        return "code-hangs"
+    if _announces_more_work(last_text):
+        return "stopped-mid-task"
+    if r.get("category") == "write-tests":
+        return "weak-tests"
+    return "wrong-code"
 
 
 def load(results: Path, root: Path = ROOT) -> list[dict]:
@@ -125,6 +235,27 @@ def load(results: Path, root: Path = ROOT) -> list[dict]:
         text = p.read_text() if p and p.is_file() else None
         rows.append(annotate(row, text))
     return rows
+
+
+def failing_tests(grade_output: str, keep_params: bool = False) -> list[str]:
+    """Names of failed hidden tests. Parametrized ones are folded to their base name, unless
+    keep_params (write-tests tasks: the parameter is the mutant that the suite missed)."""
+    names = re.findall(r"^(?:FAILED|ERROR) \S*::(\S+)", grade_output, re.M)
+    if not keep_params:
+        names = [n.split("[", 1)[0] for n in names]
+    return list(dict.fromkeys(names))
+
+
+def attach_failing_tests(rows: list[dict], batch: Path | None) -> bool:
+    """Add r["failing_tests"] from runs/<batch>/<run>/grade(-regrade).txt. False if batch is missing."""
+    if not batch or not batch.is_dir():
+        return False
+    for r in rows:
+        d = batch / f"{r['harness']}-{r['task_id']}-{r['attempt']}"
+        g = d / ("grade-regrade.txt" if r.get("regraded") else "grade.txt")
+        r["failing_tests"] = (failing_tests(g.read_text(), keep_params=r.get("category") == "write-tests")
+                              if g.is_file() else None)
+    return True
 
 
 # --- aggregation ---------------------------------------------------------------------
@@ -232,6 +363,75 @@ def summary_md(rows: list[dict], source: str) -> str:
             if any((h, v) in pc for h in present):
                 L.append(f"| {v} | " + " | ".join("{}/{}".format(*pc[(h, v)]) if (h, v) in pc else "–"
                                                   for h in present) + " |")
+        L.append("")
+
+    L += ["## Why runs failed", "",
+          "One cause per failed run, assigned by rules in `failure_cause()` (first match wins).", "",
+          "| cause | " + " | ".join(LABEL[h] for h in present) + " | meaning |",
+          "|---|" + "---|" * len(present) + "---|"]
+    for c, meaning in CAUSES.items():
+        counts = [sum(r["harness"] == h and r["cause"] == c for r in rows) for h in present]
+        if any(counts):
+            L.append(f"| {c} | " + " | ".join(map(str, counts)) + f" | {meaning.split(': ', 1)[1]} |")
+    L.append("| **total failed** | " + " | ".join(
+        str(sum(r["harness"] == h and not r["passed"] for r in rows)) for h in present) + " | |")
+    L.append("")
+    for c in ("stopped-mid-task", "timeout", "crash"):
+        rs = [r for r in rows if r["cause"] == c]
+        if rs:
+            L.append(f"{c}: " + ", ".join(f"{_run_id(r)} ({_tests(r)})" for r in rs) + ".")
+    L.append("")
+
+    failed = [r for r in rows if not r["passed"]]
+    if failed:
+        L += ["<details><summary>Every failed run</summary>", "",
+              "| run | cause | status | tests | tool calls |", "|---|---|---|---|---|"]
+        L += [f"| {_run_id(r)} | {r['cause']} | {r['status']} | {_tests(r)} | {_fmt(r['tool_calls'])} |"
+              for r in failed]
+        L += ["", "</details>", ""]
+
+    if any("failing_tests" in r for r in rows):
+        L += ["## Failing hidden tests by task", "",
+              "Failed runs that still ran tests (not output cap or code hangs). A test failing in every "
+              "run of a task points at either a shared model blind spot or a task problem; each such "
+              "case was checked against the prompt (see REPORT.md).", "",
+              "| task | failed runs | tests failing most often (failed runs) |", "|---|---|---|"]
+        for t in TASKS:
+            rs = [r for r in rows if r["task_id"] == t and not r["passed"] and r.get("failing_tests")
+                  and r["cause"] not in ("output-cap", "code-hangs")]
+            if not rs:
+                continue
+            cnt: dict[str, int] = {}
+            for r in rs:
+                for n in r["failing_tests"]:
+                    cnt[n] = cnt.get(n, 0) + 1
+            top = sorted(cnt.items(), key=lambda kv: (-kv[1], kv[0]))[:3]
+            who = ", ".join(f"{'Pi' if r['harness'] == 'pi' else 'CC'} #{r['attempt']}" for r in rs)
+            L.append(f"| {t} | {len(rs)} ({who}) | " + ", ".join(f"`{n}` ({k})" for n, k in top) + " |")
+        L.append("")
+
+    L += ["## Tool use", "",
+          "| | " + " | ".join(LABEL[h] for h in present) + " |", "|---|" + "---|" * len(present)]
+
+    def tline(name, f):
+        L.append(f"| {name} | " + " | ".join(f([r for r in rows if r["harness"] == h]) for h in present) + " |")
+
+    def pct(a, b):
+        return f"{a} ({100 * a / b:.1f}%)" if b else "–"
+
+    tline("Tool results", lambda rs: str(sum(r["tool_results"] or 0 for r in rs)))
+    tline("Rejected calls (bad arguments, edit text not found, …)",
+          lambda rs: pct(sum(r["bad_calls"] or 0 for r in rs), sum(r["tool_results"] or 0 for r in rs)))
+    tline("Shell commands that exited non-zero",
+          lambda rs: pct(sum(r["failed_commands"] or 0 for r in rs), sum(r["tool_results"] or 0 for r in rs)))
+    tline("Runs that used agent/background tools",
+          lambda rs: (lambda u: f"{len(u)} ({sum(r['passed'] for r in u)} passed)")([r for r in rs if r["agent_tools"]]))
+    L.append("")
+    agent_runs = [r for r in rows if r["agent_tools"]]
+    if agent_runs:
+        L.append("Agent/background tools are Claude Code's own (" + ", ".join(AGENT_TOOLS) + "); Pi has none.")
+        L += [f"- {_run_id(r)}: " + ", ".join(f"{k} ×{v}" for k, v in sorted(r["agent_tools"].items()))
+              + (" — PASS" if r["passed"] else " — FAIL") for r in agent_runs]
         L.append("")
 
     L += ["## Caveats", ""]
@@ -378,6 +578,30 @@ def charts(rows: list[dict], out: Path) -> list[Path]:
           lambda a, b: f"{a}/{b}")
     paths.append(p)
 
+    p = out / "failure_causes.png"
+    causes = [c for c in CAUSES if any(r["cause"] == c for r in rows)]
+    if causes:
+        fig, ax = plt.subplots(figsize=(7.5, 0.5 * len(causes) + 1.4))
+        bh = 0.38
+        for i, h in enumerate(present):
+            ys = [k + (i - (len(present) - 1) / 2) * (bh + 0.04) for k in range(len(causes))]
+            vals = [sum(r["harness"] == h and r["cause"] == c for r in rows) for c in causes]
+            ax.barh(ys, vals, height=bh, color=COLOR[h])
+            for y, v in zip(ys, vals):
+                ax.text(v + 0.15, y, str(v), va="center", fontsize=8, color=TEXT)
+        ax.set_yticks(range(len(causes)), causes)
+        ax.invert_yaxis()
+        ax.set_xlim(0, max(sum(r["harness"] == h and r["cause"] == c for r in rows)
+                           for h in present for c in causes) + 1.5)
+        ax.xaxis.get_major_locator().set_params(integer=True)
+        ax.set_xlabel("failed runs", color=TEXT_2)
+        ax.set_title("Why runs failed (one cause per failed run)", loc="left", color=TEXT, fontsize=11)
+        _style(ax)
+        _legend(ax, present, loc="lower right", bbox_to_anchor=(1, 1), ncol=len(present), fontsize=8)
+        _save(fig, p)
+        plt.close(fig)
+        paths.append(p)
+
     p = out / "time_by_task.png"
     fig, ax = plt.subplots(figsize=(8, 7))
     _dots(ax, rows, "duration_s", present)
@@ -413,11 +637,15 @@ def main(argv=None) -> int:
     ap.add_argument("--results", type=Path,
                     default=regraded if regraded.is_file() else ROOT / "results" / "full.jsonl")
     ap.add_argument("--out", type=Path, default=ROOT / "report")
+    ap.add_argument("--runs", type=Path, default=FULL_RUN_BATCH,
+                    help="batch dir with each run's grade.txt (for the failing-tests table)")
     a = ap.parse_args(argv)
     if not a.results.is_file():
         print(f"error: {a.results} not found (results/ is local only)", file=sys.stderr)
         return 1
     rows = load(a.results)
+    if not attach_failing_tests(rows, a.runs):
+        print(f"note: {a.runs} not found, skipping the failing-tests table", file=sys.stderr)
     a.out.mkdir(parents=True, exist_ok=True)
     try:
         source = a.results.resolve().relative_to(ROOT)
