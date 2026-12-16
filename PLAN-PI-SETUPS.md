@@ -41,7 +41,14 @@ A **setup** is everything added to stock Pi: skills, prompt templates, context f
 
 Hidden tests stay in charge: good-looking code that fails them is still a fail.
 
-**Blind review.** A Claude model scores code quality without seeing which setup wrote the code. I rate about 10 samples myself first, without seeing Claude's scores. If we disagree too often, its scores are left out. I have the final say. Only benchmark code is sent to Anthropic, never keys, transcripts or other projects.
+**Blind review.** Claude Opus 5.5 (`claude-opus-5-5`) reviews the code of **every run**, without seeing which setup wrote it or whether it passed. Each review is a fresh session that gets the task prompt, the starting code and the final code. It scores four things from 1 to 5, with a written reason that points to the code:
+
+- **Readability:** names, structure, comments where needed.
+- **Simplicity:** no needless code or complexity.
+- **Design:** fits the existing code, and the approach suits the problem.
+- **Robustness:** edge cases and errors are handled sensibly.
+
+It runs through Claude Code on my current plan, so it uses my plan's limits. It must be able to stop at a limit and carry on later. I rate about 10 samples myself first, without seeing Claude's scores. If we disagree too often, its scores are left out. I have the final say. Only benchmark code is sent to Anthropic, never keys, transcripts or other projects.
 
 **A setup is better when** it has:
 
@@ -68,18 +75,18 @@ Subtasks, one PR each:
 
 - **7A: Swappable setups.** One config file per setup, a `--setup` option for the runner, setup name and hash in every row. Setups are loaded as prompt templates with `--prompt-template`, so they always apply. Pi decides for itself when to load a skill, which would blur the result.
 - **7B: New measures.** Add the automatic measures above, and score the saved Qwen3.6 and Qwen4 runs. No reruns needed.
-- **7C: Blind review.** Build the review, then compare it with my 10 ratings.
+- **7C: Blind review.** Build the review, then compare it with my 10 ratings. Measure how much of my plan's limit one review uses before reviewing a whole round.
 - **7D: New tasks.** 5 new Python tasks, 4 of them about adding features. Checked like the others: hidden tests fail on `repo/`, pass on `reference/`, and a blind solve passes. Both setups are frozen before these tasks are run.
 - **7E: Round 1.** `stock` vs `feature-core`.
 - **7F: Round 2.** `feature-core` vs `feature-core-proof`.
 - **7G: Report and handoff.**
 
-Proposed runs per setup in each round, 60 in total:
+Runs per setup in each round, 60 in total:
 
 - The 5 new tasks and the 3 existing add-feature tasks × 6 attempts = 48 runs. These decide the result.
 - The other 12 tasks × 1 attempt = 12 runs. These show whether the setup breaks something that worked.
 
-Each round has two setups, so 120 runs. That is roughly 10 hours if Qwen4 wins, less with Qwen3.6. Work out the real number from the Phase 6 times first. With 48 runs per setup, only a jump of about 25 points is reliably visible.
+Each round has two setups, so 120 runs. That is roughly 10 hours if Qwen4 wins, less with Qwen3.6. Work out the real number from the Phase 6 times first. With 48 runs per setup, a real jump from 50% to 80% is detected about 83% of the time, and 50% to 75% about 64% of the time. Smaller gains will mostly end as "can't tell yet".
 
 **Done when:** both rounds have all their runs, and the report says for each setup: better, worse or can't tell yet.
 
@@ -119,7 +126,8 @@ Not scheduled. Each one becomes its own comparison.
 - "Write a small working version early", against the output limit.
 - Harder C and Rust tasks, based on problems that come up in my games.
 
-## Open decisions (mine)
+## Decisions (2026-12-16, user)
 
-- **Public tests:** this repo is public, so future models could train on the hidden tests. Should the new tasks stay private? Decide before 7D.
-- **Claude review:** which model, and how it is paid for. Decide in 7C.
+- **60 runs per setup in each round:** 48 that decide the result, 12 that check nothing broke.
+- **New tasks stay public.** Both sides of a setup comparison use the same model, so a model that has seen the tests doesn't favour either. If it becomes a problem when comparing new models with old ones, add a few private tasks then.
+- **Opus 5.5 reviews every run in depth,** not a sample. I have the final say.
