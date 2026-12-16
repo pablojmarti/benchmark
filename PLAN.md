@@ -137,5 +137,5 @@ Question: should Qwen4-35B-A3B replace Qwen3.6-35B-A3B as my local coding model?
 
 **Done when:** all 45 runs have a result and `REPORT.md` says which model to use.
 
-- **Deliverable:** `config/model-qwen4.toml`; `runner/compare_models.py`; `report/models.md`; the new section in `REPORT.md`; `results/qwen4.jsonl` (local only).
+- **Deliverable:** `config/model-qwen4.toml`; `runner/compare_models.py`; `report/models/` (one file per comparison); `TESTING-MODELS.md`; the new section in `REPORT.md`; `results/qwen4.jsonl` (local only).
 - **Verify:** `uv run runner/run.py --check results/qwen4.jsonl --harnesses pi --model-config config/model-qwen4.toml && uv run runner/compare_models.py`
