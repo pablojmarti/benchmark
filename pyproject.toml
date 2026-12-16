@@ -3,7 +3,9 @@ name = "harness-benchmark"
 version = "0.1.0"
 description = "Compare coding harnesses running the same local model"
 requires-python = ">=3.11"
-dependencies = []
+dependencies = [
+    "matplotlib>=3.11.2",
+]
 
 [dependency-groups]
 dev = [

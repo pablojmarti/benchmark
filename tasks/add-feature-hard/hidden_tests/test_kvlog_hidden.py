@@ -223,21 +223,58 @@ def test_context_manager_inner_failure_keeps_outer(kv, store, path):
 
 # --- crash atomicity -----------------------------------------------------------------
 
+def commit_on_disk(path, do_commit):
+    """Run do_commit and report how it changed the log file.
+
+    Returns (before, after, replaced). replaced is True when the commit swapped in a new file
+    (e.g. temp file + os.replace) instead of writing into the existing one.
+    """
+    before = path.read_bytes()
+    inode = path.stat().st_ino
+    with open(path, "rb") as old:
+        do_commit()
+        old.seek(0)
+        old_after = old.read()
+    after = path.read_bytes()
+    replaced = path.stat().st_ino != inode
+    if replaced:
+        # A crash before the swap leaves the old file; the old file must not have been edited.
+        assert old_after == before, "old log was modified in place before being replaced"
+    return before, after, replaced
+
+
+def crash_states(before, after, replaced):
+    """Every log content a crash during the commit could leave behind.
+
+    Replacing the file (rename) is atomic: a crash leaves the old file or the new one.
+    Writing into the file can be cut at any byte, so the commit must be a pure append.
+    """
+    if replaced:
+        return [before, after]
+    assert after[:len(before)] == before, "commit rewrote the log in place (not atomic)"
+    return [after[:cut] for cut in range(len(before), len(after) + 1)]
+
+
+# Design-neutral since 2026-12-16: the first version assumed an append-only commit and
+# failed whole-file replacement (temp file + os.replace), which is also atomic.
+
 def test_commit_is_atomic_on_disk(kv, path):
     s = kv.KVStore(path)
     s.set("base", 0)
-    before = path.read_bytes()
-    with s.transaction():
-        s.set("x", 1)
-        s.set("y", 2)
-        s.delete("base")
-        s.set("z", 3)
-    full = path.read_bytes()
-    assert len(full) > len(before)
-    for cut in range(len(before), len(full)):
-        path.write_bytes(full[:cut])
+
+    def commit():
+        with s.transaction():
+            s.set("x", 1)
+            s.set("y", 2)
+            s.delete("base")
+            s.set("z", 3)
+
+    before, full, replaced = commit_on_disk(path, commit)
+    for state_bytes in crash_states(before, full, replaced):
+        path.write_bytes(state_bytes)
         state = view(kv.KVStore(path))
-        assert state in ({"base": 0}, {"x": 1, "y": 2, "z": 3}), f"partial commit visible after cut at byte {cut}: {state}"
+        assert state in ({"base": 0}, {"x": 1, "y": 2, "z": 3}), \
+            f"partial commit visible after crash ({len(state_bytes)} bytes on disk): {state}"
     path.write_bytes(full)
     assert view(kv.KVStore(path)) == {"x": 1, "y": 2, "z": 3}
 
@@ -245,10 +282,15 @@ def test_commit_is_atomic_on_disk(kv, path):
 def test_write_after_crash(kv, path):
     s = kv.KVStore(path)
     s.set("a", 1)
-    with s.transaction():
-        s.set("b", 2)
-        s.set("c", 3)
-    path.write_bytes(path.read_bytes()[:-3])
+
+    def commit():
+        with s.transaction():
+            s.set("b", 2)
+            s.set("c", 3)
+
+    before, full, replaced = commit_on_disk(path, commit)
+    # Crash during the commit: an append design loses the tail, a replace design keeps the old file.
+    path.write_bytes(before if replaced else full[:-3])
     s2 = kv.KVStore(path)
     with s2.transaction():
         s2.set("d", 4)
