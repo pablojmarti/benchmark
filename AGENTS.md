@@ -6,7 +6,7 @@ Instructions for any agent (Claude Code, Pi, etc.) working in this repo.
 
 A benchmark that compares **coding harnesses** (Pi, Claude Code, later maybe opencode/aider) running the **same local model**. The output is a recommendation in `REPORT.md` on which harness to use.
 
-`PLAN.md` is the source of truth for scope, phases and "done when" criteria. Read it at the start of every session.
+`PLAN.md` is the source of truth for scope, phases and "done when" criteria. Read it at the start of every session. Phases 7 to 9 are in `PLAN-PI-SETUPS.md`.
 
 ## Start of every session
 

@@ -49,6 +49,8 @@ Each phase must leave its work so a new agent, in a fresh session with no chat h
 
 ## Phases
 
+Phases 7 to 9 (Pi setups, then C and Rust) are in `PLAN-PI-SETUPS.md`.
+
 ### Phase 1: Connect every harness to the same model (about 1 hour)
 
 1. Choose 1 model and lock the settings (temperature, max tokens, context size) so every harness runs the same way.
