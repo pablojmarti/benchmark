@@ -60,7 +60,7 @@ Hidden tests that failed in every failed run of a task were checked against the 
 
 ## Which model: Qwen4 or Qwen3.6?
 
-**Use Qwen4, and allow for longer runs.** Added 2026-12-16. Same 15 tasks × 3 attempts, on stock Pi 1.8.0 only. All tables: [`report/models.md`](report/models.md).
+**Use Qwen4, and allow for longer runs.** Added 2026-12-16. Same 15 tasks × 3 attempts, on stock Pi 1.8.0 only. All tables: [full comparison](report/models/qwen3.6-35b-a3b-4bit-vs-qwen4-35b-a3b-mlx-4bit.md).
 
 | | Qwen3.6-35B-A3B | Qwen4-35B-A3B |
 |---|---|---|

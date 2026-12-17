@@ -15,7 +15,7 @@ Output when this handoff was written:
 qwen4.jsonl: 45 rows, 45 expected, 45 transcripts checked
 audit: 17 warning(s) (not failures; read the transcript to judge)
 OK
-wrote report/models.md
+wrote report/models/qwen3.6-35b-a3b-4bit-vs-qwen4-35b-a3b-mlx-4bit.md
 ```
 
 It needs `results/`, which exists only on the benchmark machine. The 17 warnings are the model's own scratch files in `/tmp`, not the setup.
@@ -23,7 +23,7 @@ It needs `results/`, which exists only on the benchmark machine. The 17 warnings
 ## What was built
 
 - `config/model-qwen4.toml` and `--model-config` (PR #37): run the benchmark with another model.
-- `runner/compare_models.py`: compares two results files and writes `report/models.md`.
+- `runner/compare_models.py`: compares two results files and writes one report per comparison into `report/models/`.
 - `REPORT.md`, section "Which model": the result and its limits.
 - Local only: `results/qwen4.jsonl` (45 runs), `results/qwen4.log`, `results/qwen4-trial.jsonl` (3-run trial).
 
@@ -46,11 +46,16 @@ Both gaps have p ≈ 0.08, so they could still be chance. Counted per task, the 
 ## Known issues
 
 - **Conditions aren't fully equal.** Qwen3.6 ran with oMLX's 4-bit KV-cache compression on. oMLX reportedly ignores that setting for Qwen4.
+- **No server snapshot was saved for Qwen4.** The run only checked that its `:bench` alias exists, not the values behind it. The user can check them with `uv run runner/server_info.py --model-config config/model-qwen4.toml`.
 - **from-scratch-hard attempt 1 stopped in the middle of its thinking,** and Pi accepted it as finished. It matches oMLX #6141. It counts as a FAIL.
 - **Both timeouts (write-tests-hard 2, write-tests-medium 3) are the model's own check script hanging.** The hidden tests pass on the saved work, but a timeout never counts as a pass.
 - **Qwen4 skipped thinking in 319 of 668 calls.** Phase 7 tests a possible fix.
 - from-scratch-medium attempt 2 installed npm's `semver` in `/tmp` to check its own code. The prompt doesn't forbid it, and attempts 1 and 3 passed without it.
 - The server answers even for model names that don't exist, so only the alias check in `run.py` proves which model is used.
+
+## Testing another model later
+
+Follow `TESTING-MODELS.md`. The runner now also clears the scratch files a run leaves in `/tmp`. The Qwen3.6 and Qwen4 runs didn't have that cleanup.
 
 ## Next phase starts with
 

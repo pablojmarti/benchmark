@@ -23,6 +23,10 @@ Each run:
      (gitignored, local only), and the full transcript, stderr, grader output and final workdir under
      runs/<batch>/ (scratch, gitignored)
 
+  6. deletes the scratch files the run left in /tmp, so the next run can't pick them up: only
+     top-level /tmp entries that the run's own tool calls name and that didn't exist before it
+     (added 2026-12-16; the Qwen3.6 and Qwen4 runs up to that date didn't have this cleanup)
+
 Rows already in --out (same harness, task, attempt) are skipped, so a stopped run can be
 resumed by running the same command again.
 
@@ -64,6 +68,7 @@ import os
 import re
 import shutil
 import signal
+import stat
 import subprocess
 import sys
 import tempfile
@@ -171,6 +176,45 @@ def reset_work_root(root: Path) -> None:
             d.unlink()
         elif d.exists():
             shutil.rmtree(d)
+
+
+def tmp_entries(tmp: Path) -> set[str]:
+    return {p.name for p in tmp.iterdir()}
+
+
+def clean_tmp(name: str, transcript: str, before: set[str], tmp: Path = Path("/tmp")) -> list[str]:
+    """Delete the top-level /tmp entries this run left behind; return their names.
+
+    Other programs keep live files in /tmp, so "new since the run started" is not enough: the
+    run's own tool calls must name the entry too. Sockets, pipes, other users' files and
+    Claude Code's temp dirs are never touched, and a symlink is removed, not followed.
+    """
+    named = set()
+    for _, args in tool_calls(name, _events(transcript)):
+        for value in args.values():
+            for ref in TMP_PATH.findall(value) if isinstance(value, str) else []:
+                entry = re.match(r"/tmp/([\w.+-]+)", ref.removeprefix("/private"))
+                named.add(entry[1].rstrip("."))
+    removed = []
+    for entry in sorted(named - before - {"", ".", "..", WORK_ROOT.name, WORK_LOCK.name}):
+        p = tmp / entry
+        try:
+            st = p.lstat()
+            if entry.startswith("claude-") or st.st_uid != os.getuid():
+                continue
+            if stat.S_ISDIR(st.st_mode):
+                shutil.rmtree(p)
+            elif stat.S_ISREG(st.st_mode) or stat.S_ISLNK(st.st_mode):
+                p.unlink()
+            else:
+                continue
+        except FileNotFoundError:
+            continue
+        except OSError as e:  # a leftover is not worth stopping an unattended batch
+            print(f"WARNING: could not delete /tmp/{entry}: {e.strerror}", file=sys.stderr)
+            continue
+        removed.append(entry)
+    return removed
 
 
 def harness_version(h: dict) -> str | None:
@@ -348,6 +392,8 @@ def run_one(name: str, h: dict, model_cfg: dict, key: str, task_dir: Path, attem
     reset_work_root(tmp)
     tmp.mkdir(parents=True)
     workdir, state_dir = tmp / "project", tmp / "state"
+    stdout_path, stderr_path = tmp / "stdout.raw", tmp / "stderr.raw"
+    before = tmp_entries(Path("/tmp"))
     try:
         shutil.copytree(task_dir / "repo", workdir)  # only repo/: never hidden_tests/ or reference/
         state_dir.mkdir()
@@ -357,7 +403,6 @@ def run_one(name: str, h: dict, model_cfg: dict, key: str, task_dir: Path, attem
 
         started_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
         # Raw output stays in tmp (outside the repo); only scrubbed copies go to out_dir.
-        stdout_path, stderr_path = tmp / "stdout.raw", tmp / "stderr.raw"
         code, duration, start_error = run_child(cmd, env, workdir, limit, stdout_path, stderr_path)
         hide = endpoint_strings(base_url)
 
@@ -410,6 +455,8 @@ def run_one(name: str, h: dict, model_cfg: dict, key: str, task_dir: Path, attem
             "started_at": started_at,
         }
     finally:
+        if stdout_path.exists():
+            clean_tmp(name, stdout_path.read_text(errors="replace"), before)
         reset_work_root(tmp)  # workdir copy is saved; state dir (Pi models.json) goes
 
 
