@@ -45,8 +45,8 @@ Both gaps have p ≈ 0.08, so they could still be chance. Counted per task, the 
 
 ## Known issues
 
-- **Conditions aren't fully equal.** Qwen3.6 ran with oMLX's 4-bit KV-cache compression on. oMLX reportedly ignores that setting for Qwen4.
-- **No server snapshot was saved for Qwen4.** The run only checked that its `:bench` alias exists, not the values behind it. The user can check them with `uv run runner/server_info.py --model-config config/model-qwen4.toml`.
+- **Conditions aren't fully equal.** oMLX's 4-bit KV-cache compression (`turboquant_kv_enabled`) was on for Qwen3.6 and off for Qwen4. Multi-token prediction (`mtp_enabled`) was off for Qwen3.6 and on for Qwen4. Both ran on oMLX 0.8.5.
+- **The Qwen4 server snapshot was taken after the run** (`config/server-snapshot-model-qwen4.json`). Its `:bench` profile matches all locked values and was last changed before the trial. The snapshot has no change date for the other server settings, such as compression and MTP.
 - **from-scratch-hard attempt 1 stopped in the middle of its thinking,** and Pi accepted it as finished. It matches oMLX #6141. It counts as a FAIL.
 - **Both timeouts (write-tests-hard 2, write-tests-medium 3) are the model's own check script hanging.** The hidden tests pass on the saved work, but a timeout never counts as a pass.
 - **Qwen4 skipped thinking in 319 of 668 calls.** Phase 7 tests a possible fix.

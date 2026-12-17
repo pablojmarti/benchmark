@@ -28,7 +28,7 @@ The examples use the name `newmodel`. Replace it everywhere.
    uv run runner/server_info.py --model-config config/model-newmodel.toml
    ```
 
-   Compare the saved `config/server-snapshot-model-newmodel.json` with the other model's. Note any difference, such as KV-cache compression: it belongs in the limits of the result. Qwen4 has no saved snapshot yet: run the same command with `config/model-qwen4.toml` first.
+   Compare the saved `config/server-snapshot-model-newmodel.json` with the other model's. Note any difference, such as KV-cache compression or multi-token prediction (MTP): it belongs in the limits of the result.
 
 4. **Trial, 3 runs:**
 
