@@ -83,7 +83,7 @@ Hidden tests that failed in every failed run of a task were checked against the 
 
 ### Limits of this comparison
 
-- **It compares model plus settings, not the model alone.** Each model ran at its own recommended temperature (Qwen4 1.0, Qwen3.6 0.6). Qwen3.6 also ran with the server's 4-bit memory (KV cache) compression on, which the server reportedly ignores for Qwen4.
+- **It compares model plus settings, not the model alone.** Each model ran at its own recommended temperature (Qwen4 1.0, Qwen3.6 0.6). The server snapshots show two more differences: 4-bit memory (KV cache) compression was on for Qwen3.6 and off for Qwen4, and multi-token prediction (MTP), which is meant to speed up output, was on for Qwen4 only. So the times compare the two setups, not just the models.
 - **Qwen4 often skipped thinking:** in 319 of 668 model calls, against 2 of 451 for Qwen3.6. It may do better or worse once that is fixed.
 - **The runs were not interleaved.** Qwen3.6 ran on 2026-12-12 and Qwen4 on 2026-12-16, in two sessions. Scratch files in `/tmp` were not cleared between runs.
 - **Qwen4 is newer,** and this repo is public. I can't rule out that it has seen similar tasks.
