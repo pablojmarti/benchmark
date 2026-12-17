@@ -6,6 +6,7 @@ Usage:
     uv run runner/run.py --dry-run --tasks bug-fix-easy             # no key, no network: print commands
     uv run runner/run.py --check results/full.jsonl                 # verify a results file (no key, no network)
     uv run runner/run.py --check results/trial.jsonl --tasks a b c --attempts 1
+    uv run runner/run.py --model-config config/model-qwen4.toml --harnesses pi --out results/qwen4.jsonl
 
 Each run:
   1. wipes WORK_ROOT (/tmp/hrun) and copies the task's repo/ into WORK_ROOT/project, with a fresh,
@@ -21,6 +22,10 @@ Each run:
   5. saves a compact transcript to results/transcripts/<out name>/<harness>-<task>-<attempt>.jsonl
      (gitignored, local only), and the full transcript, stderr, grader output and final workdir under
      runs/<batch>/ (scratch, gitignored)
+
+  6. deletes the scratch files the run left in /tmp, so the next run can't pick them up: only
+     top-level /tmp entries that the run's own tool calls name and that didn't exist before it
+     (added 2026-12-16; the Qwen3.6 and Qwen4 runs up to that date didn't have this cleanup)
 
 Rows already in --out (same harness, task, attempt) are skipped, so a stopped run can be
 resumed by running the same command again.
@@ -63,6 +68,7 @@ import os
 import re
 import shutil
 import signal
+import stat
 import subprocess
 import sys
 import tempfile
@@ -71,6 +77,7 @@ import tomllib
 from datetime import datetime, timezone
 from pathlib import Path
 
+from benchconfig import MODEL_CONFIG
 from smoke import build_launch, endpoint_strings, load_config, probe, read_key, redact
 from validate_tasks import TASKS_DIR, find_tasks, run_hidden_tests
 
@@ -169,6 +176,45 @@ def reset_work_root(root: Path) -> None:
             d.unlink()
         elif d.exists():
             shutil.rmtree(d)
+
+
+def tmp_entries(tmp: Path) -> set[str]:
+    return {p.name for p in tmp.iterdir()}
+
+
+def clean_tmp(name: str, transcript: str, before: set[str], tmp: Path = Path("/tmp")) -> list[str]:
+    """Delete the top-level /tmp entries this run left behind; return their names.
+
+    Other programs keep live files in /tmp, so "new since the run started" is not enough: the
+    run's own tool calls must name the entry too. Sockets, pipes, other users' files and
+    Claude Code's temp dirs are never touched, and a symlink is removed, not followed.
+    """
+    named = set()
+    for _, args in tool_calls(name, _events(transcript)):
+        for value in args.values():
+            for ref in TMP_PATH.findall(value) if isinstance(value, str) else []:
+                entry = re.match(r"/tmp/([\w.+-]+)", ref.removeprefix("/private"))
+                named.add(entry[1].rstrip("."))
+    removed = []
+    for entry in sorted(named - before - {"", ".", "..", WORK_ROOT.name, WORK_LOCK.name}):
+        p = tmp / entry
+        try:
+            st = p.lstat()
+            if entry.startswith("claude-") or st.st_uid != os.getuid():
+                continue
+            if stat.S_ISDIR(st.st_mode):
+                shutil.rmtree(p)
+            elif stat.S_ISREG(st.st_mode) or stat.S_ISLNK(st.st_mode):
+                p.unlink()
+            else:
+                continue
+        except FileNotFoundError:
+            continue
+        except OSError as e:  # a leftover is not worth stopping an unattended batch
+            print(f"WARNING: could not delete /tmp/{entry}: {e.strerror}", file=sys.stderr)
+            continue
+        removed.append(entry)
+    return removed
 
 
 def harness_version(h: dict) -> str | None:
@@ -346,6 +392,8 @@ def run_one(name: str, h: dict, model_cfg: dict, key: str, task_dir: Path, attem
     reset_work_root(tmp)
     tmp.mkdir(parents=True)
     workdir, state_dir = tmp / "project", tmp / "state"
+    stdout_path, stderr_path = tmp / "stdout.raw", tmp / "stderr.raw"
+    before = tmp_entries(Path("/tmp"))
     try:
         shutil.copytree(task_dir / "repo", workdir)  # only repo/: never hidden_tests/ or reference/
         state_dir.mkdir()
@@ -355,7 +403,6 @@ def run_one(name: str, h: dict, model_cfg: dict, key: str, task_dir: Path, attem
 
         started_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
         # Raw output stays in tmp (outside the repo); only scrubbed copies go to out_dir.
-        stdout_path, stderr_path = tmp / "stdout.raw", tmp / "stderr.raw"
         code, duration, start_error = run_child(cmd, env, workdir, limit, stdout_path, stderr_path)
         hide = endpoint_strings(base_url)
 
@@ -408,6 +455,8 @@ def run_one(name: str, h: dict, model_cfg: dict, key: str, task_dir: Path, attem
             "started_at": started_at,
         }
     finally:
+        if stdout_path.exists():
+            clean_tmp(name, stdout_path.read_text(errors="replace"), before)
         reset_work_root(tmp)  # workdir copy is saved; state dir (Pi models.json) goes
 
 
@@ -422,6 +471,13 @@ def load_done(out: Path) -> set[tuple[str, str, int]]:
             r = json.loads(line)
             done.add((r["harness"], r["task_id"], r["attempt"]))
     return done
+
+
+def other_models(out: Path, model_id: str) -> set[str]:
+    """Models already in a results file besides model_id. One results file holds one model."""
+    if not out.exists():
+        return set()
+    return {json.loads(l)["model"] for l in out.read_text().splitlines() if l.strip()} - {model_id}
 
 
 def plan_runs(task_ids: list[str], harnesses: list[str], attempts: int,
@@ -572,6 +628,8 @@ def main() -> int:
     ap.add_argument("--out", type=Path, help="results JSONL (appended to; existing rows are skipped)")
     ap.add_argument("--dry-run", action="store_true", help="no key, no network; print what would run")
     ap.add_argument("--check", type=Path, metavar="RESULTS", help="verify a results file and its transcripts")
+    ap.add_argument("--model-config", type=Path, default=MODEL_CONFIG,
+                    help="locked model settings (default: config/model.toml)")
     args = ap.parse_args()
 
     all_tasks = {p.name: p for p in find_tasks(TASKS_DIR)}
@@ -583,7 +641,7 @@ def main() -> int:
     if not args.dry_run and not args.out and not args.check:
         ap.error("--out is required (except with --dry-run or --check)")
 
-    model_cfg, harness_cfg = load_config()
+    model_cfg, harness_cfg = load_config(args.model_config)
     if args.check:
         fp = json.loads(FINGERPRINT.read_text()) if FINGERPRINT.exists() else None
         problems = check(args.check.resolve(), task_ids, args.harnesses, args.attempts,
@@ -598,6 +656,10 @@ def main() -> int:
         print("OK" if not problems else f"FAIL: {len(problems)} problem(s)")
         return 0 if not problems else 1
     out = args.out.resolve() if args.out else None
+    mixed = other_models(out, model_cfg["model"]["id"]) if out else set()
+    if mixed:
+        print(f"FAIL: {args.out} already holds runs of {', '.join(sorted(mixed))}; use another --out.")
+        return 2
     done = load_done(out) if out else set()
     todo = plan_runs(task_ids, args.harnesses, args.attempts, done)
     print(f"{len(todo)} runs to do ({len(done)} already in {args.out})" if out else f"{len(todo)} runs")

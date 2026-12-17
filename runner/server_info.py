@@ -4,7 +4,8 @@ Usage:
     uv run runner/server_info.py            # reads the key from the Keychain; run it yourself
     uv run runner/server_info.py --dry-run  # no key: only checks the endpoint answers
 
-Writes config/server-snapshot.json (no secrets) and checks the :bench profile
+Writes config/server-snapshot.json, or server-snapshot-<config name>.json for another
+--model-config (no secrets), and checks the :bench profile
 against config/model.toml. Exits 0 only if every locked value matches.
 
 The admin API may need the oMLX *main* key rather than the benchmark key. If the
@@ -24,10 +25,9 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
-from benchconfig import load_model_config
+from benchconfig import MODEL_CONFIG, load_model_config
 
 ROOT = Path(__file__).resolve().parent.parent
-OUT = ROOT / "config/server-snapshot.json"
 UA = "bench-runner/0.1"  # Cloudflare returns 403 for the default Python-urllib UA
 
 
@@ -70,15 +70,37 @@ def expected_settings(model_cfg: dict) -> dict:
     }
 
 
+def snapshot_path(model_config: Path) -> Path:
+    suffix = "" if model_config.resolve() == MODEL_CONFIG else f"-{model_config.stem}"
+    return ROOT / f"config/server-snapshot{suffix}.json"
+
+
+def profile_body(model_cfg: dict) -> dict:
+    """The oMLX profile that config/create-bench-profile.sh creates."""
+    name = model_cfg["model"]["id"].split(":", 1)[1]
+    return {"name": name, "display_name": name, "api_name": name, "expose_as_model": True,
+            "settings": expected_settings(model_cfg)}
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--dry-run", action="store_true")
+    ap.add_argument("--model-config", type=Path, default=MODEL_CONFIG,
+                    help="locked model settings (default: config/model.toml)")
+    ap.add_argument("--print-profile", action="store_true",
+                    help="no key, no network: print the profile URL and JSON body")
     args = ap.parse_args()
 
-    model_cfg = load_model_config()
+    OUT = snapshot_path(args.model_config)
+    model_cfg = load_model_config(args.model_config)
     base = model_cfg["endpoint"]["base_url"].rstrip("/")
     base_model = model_cfg["model"]["base_model"]
     profile_name = model_cfg["model"]["id"].split(":", 1)[1]
+
+    if args.print_profile:
+        print(f"{base}/admin/api/models/{urllib.parse.quote(base_model, safe='')}/profiles")
+        print(json.dumps(profile_body(model_cfg)))
+        return 0
 
     if args.dry_run:
         code, _ = get(f"{base}/api/status", None)
@@ -139,7 +161,7 @@ def main() -> int:
     if extra:
         print(f"  other profile settings: {', '.join(f'{k}={got[k]!r}' for k in extra)}")
     print(f"snapshot: {OUT.relative_to(ROOT)}")
-    print("PASS: :bench matches config/model.toml" if ok else "FAIL: :bench differs from config/model.toml")
+    print(f"PASS: :bench matches {args.model_config.name}" if ok else f"FAIL: :bench differs from {args.model_config.name}")
     return 0 if ok else 1
 
 

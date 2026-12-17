@@ -36,7 +36,7 @@ from http.client import HTTPConnection, HTTPSConnection
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from benchconfig import load_model_config
+from benchconfig import MODEL_CONFIG, load_model_config
 
 ROOT = Path(__file__).resolve().parent.parent
 TIMEOUT_S = 300
@@ -165,8 +165,8 @@ def summarize_capture(paths: dict[str, Path]) -> None:
             print(f"  other fields from {n}: {', '.join(sorted(other[n]))}")
 
 
-def load_config() -> tuple[dict, dict]:
-    model = load_model_config()
+def load_config(model_config: Path = MODEL_CONFIG) -> tuple[dict, dict]:
+    model = load_model_config(model_config)
     harnesses = tomllib.loads((ROOT / "config/harnesses.toml").read_text())
     return model, harnesses
 
@@ -394,9 +394,11 @@ def main() -> int:
     ap.add_argument("--dry-run", action="store_true", help="no key, no network; print commands")
     ap.add_argument("--capture", action="store_true", help="log the request settings each harness sends")
     ap.add_argument("--only", choices=["pi", "claude"], help="run a single harness")
+    ap.add_argument("--model-config", type=Path, default=MODEL_CONFIG,
+                    help="locked model settings (default: config/model.toml)")
     args = ap.parse_args()
 
-    model_cfg, harnesses = load_config()
+    model_cfg, harnesses = load_config(args.model_config)
     key = "DRY-RUN-NOT-A-KEY" if args.dry_run else read_key(model_cfg["endpoint"]["keychain_service"])
 
     out_dir = ROOT / "runs/smoke" / time.strftime("%Y%m%d-%H%M%S")

@@ -67,6 +67,7 @@ tasks/<id>/
 runner/            the benchmark script
 runs/              per-run workdirs and transcripts (gitignored, large)
 results/           results files (JSONL), one row per run, plus transcripts (gitignored, local only)
+TESTING-MODELS.md  how to benchmark another model
 REPORT.md          final charts summary and recommendation
 ```
 
